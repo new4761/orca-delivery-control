@@ -81,15 +81,15 @@ See the session presets guide for the full controller rehearsal and the supervis
 
 ## Resume an isolated task with live providers
 
-The command-line tools run from a checkout with Python 3.9 or later. The live runner also needs Orca and the signed-in Codex and Muse CLIs on the Mac where it runs. On another Mac, clone the repository and check out the same Git revision used for the sidebar and workflow.
+The standalone live runner needs Python 3.9 or later and the signed-in Codex and Muse CLIs on the Mac where it runs. Use Muse Code 1.4.13 or later. Only the optional Orca worker exit checks below require Orca.
 
 ```sh
-git clone https://github.com/new4761/orca-delivery-control.git
+git clone --branch master https://github.com/new4761/orca-delivery-control.git
 cd orca-delivery-control
 python3 -B -m delivery_control --help
 ```
 
-Read the current subscription windows with `python3 -B -m delivery_control live-quota`. The runner checks included Codex capacity and verifies the target model and reasoning effort through its local app server. It reads Muse quota from Orca's account tracker. An isolated Muse session also exposes typed turn failures and may report usage. The runner uses that usage to classify a denial only if an exhausted window matches the reset reported by Muse. Token Tracker's session traces can help investigate context use after a run.
+Read the current subscription windows with `python3 -B -m delivery_control live-quota`. The runner checks included Codex capacity and verifies the target model and reasoning effort through its local app server. It reads Muse allowance with `muse usage --json`. If Meta returns no usage, the runner reports `server_sent_no_usage` and the quota is unknown. When a signed-in Claude Code CLI is available, the command also displays the five-hour session and all-model weekly usage it can read from the native `/usage` command. Claude's usage is informational. An isolated Muse session can also return usage alongside a typed turn failure. The runner uses that usage to classify a denial only if an exhausted window matches the reset reported by Muse.
 
 For a new task that has no other executor, put the task and starting context in two small text files and create a private state directory. The runner checks quota before launching. If Muse reports `contextOverflow`, the runner reaps the dedicated Muse process and checks Codex capacity before resuming the saved checkpoint.
 
@@ -101,7 +101,7 @@ python3 -B -m delivery_control --state "$state_dir" live-start \
 
 Add `--single-worker` to keep this standalone task on the chosen provider. Confirmed quota exhaustion leaves the checkpoint waiting on that provider's reset. A context overflow leaves the checkpoint waiting for a fresh run with a smaller input.
 
-For a disposable Muse check, `live-start --provider muse --probe-muse` permits one primary Muse attempt when Orca's account tracker has no quota reading. A known limit still follows the selected policy. If Muse rejects the attempt and the quota window is unknown, the runner holds the checkpoint without starting Codex. If the denial includes a reset time and quota is still unknown afterward, the same checkpoint can make one more Muse attempt. The probe never applies to a fallback or repeats an ambiguous launch.
+For a disposable Muse check, `live-start --provider muse --probe-muse` permits one primary Muse attempt when the native CLI returns `server_sent_no_usage`. A known limit still follows the selected policy. If Muse rejects the attempt and the quota window is unknown, the runner holds the checkpoint. If the denial includes a reset time and the CLI still returns `server_sent_no_usage` afterward, the same checkpoint can make one more Muse attempt. The probe never applies to a fallback or repeats an ambiguous launch.
 
 For an existing task, confirm that the source executor has stopped and save its last safe checkpoint. Use a fresh private state directory dedicated to that continuation.
 

@@ -12,7 +12,7 @@ import time
 from .controller import Controller
 from .fakes import FixtureAdapters
 from .handoff import build_handoff, markdown
-from . import live, orca_source, supervised
+from . import claude, live, orca_source, supervised
 from .policy import bind_fixture, defaults, route, validate
 from .scenario import exercise
 from .snapshot import read_snapshot
@@ -107,7 +107,7 @@ def parse():
     start.add_argument("--single-worker", action="store_true",
                        help="Use only the selected worker provider for this standalone task")
     start.add_argument("--probe-muse", action="store_true",
-                       help="Allow a primary Muse probe and one retry after a reported reset if quota stays unknown")
+                       help="Allow a primary Muse probe and one reset retry when the native CLI reports no usage")
     resume = commands.choices["live-resume"]
     resume.add_argument("--from-provider", choices=live.MODELS, required=True)
     resume.add_argument("--reason", choices=("safe_boundary", "context_exhausted", "quota_denied"),
@@ -151,7 +151,9 @@ def main():
             if args.command == "live-quota":
                 policy = {"five_hour": args.five_hour, "weekly": args.weekly}
                 with tempfile.TemporaryDirectory() as cwd:
-                    emit({provider: live.observe(provider, cwd, policy) for provider in live.MODELS})
+                    observations = {provider: live.observe(provider, cwd, policy) for provider in live.MODELS}
+                    observations["claude"] = claude.observe(cwd)
+                    emit(observations)
                 return
             if args.state is None:
                 raise Hold("Provide --state with a private directory for this checkpoint")
