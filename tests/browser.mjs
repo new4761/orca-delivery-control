@@ -54,6 +54,94 @@ async function killWatchdog(process) {
 }
 
 try {
+  const localQuota = await chrome.newContext({viewport:{width:360,height:870}, colorScheme:"dark"});
+  const livePanel = await localQuota.newPage();
+  await livePanel.addInitScript(() => {
+    let requests = 0;
+    let route = {mode:"off", message:"Choose the work to route on this Mac."};
+    window.routeRequests = [];
+    window.orca = {plugin:{async request(name, input) {
+      const now = Date.now();
+      if (name === "route.state") return route;
+      if (name === "route.runs") return {runs:[{id:"run_one", title:"Release work"}]};
+      if (name === "route.tasks") return {tasks:[{id:"task_one", title:"Verify release package"}]};
+      if (name === "route.arm" || name === "route.start") {
+        window.routeRequests.push([name, input]);
+        route = {target:{...input, title:"Verify release package"},
+          mode:name === "route.arm" ? "armed" : "started",
+          message:name === "route.arm" ? "Automatic failover is enabled." : "Orca started one Muse worker for this task.",
+          receipt:name === "route.start" ? "ctx_test" : null};
+        return route;
+      }
+      if (name === "route.pause") {
+        route = {...route, mode:"paused", message:"Automatic failover is paused."};
+        return route;
+      }
+      if (name === "activity.read") return {observedAt:now, hasMore:true, workers:[
+        {provider:"muse", dispatch:"completed", terminal:"released", observedAt:now},
+        {provider:"codex", dispatch:"dispatched", terminal:"active", observedAt:now}
+      ]};
+      if (name !== "quota.read" || ++requests > 1) throw Error("tracker failed");
+      return [
+        {provider:"codex", status:"ok", observedAt:now, windows:{weekly:{usedPercent:83, resetsAt:now+3600_000}}},
+        {provider:"claude", status:"ok", observedAt:now-3600_000, windows:{weekly:{usedPercent:50}}},
+        {provider:"muse", status:"unavailable", observedAt:now, windows:{}}];
+    }}};
+  });
+  await livePanel.goto(url.href);
+  await livePanel.getByText("Showing 2 local dispatches", {exact:false}).waitFor();
+  assert.equal(await livePanel.getByText("POS release verification", {exact:true}).count(), 0);
+  await livePanel.screenshot({path:fileURLToPath(new URL("overview-this-mac-360-dark.png",output)),fullPage:true});
+  await livePanel.getByRole("button", {name:"View worker history"}).click();
+  await livePanel.getByRole("heading", {name:"Muse",exact:true}).waitFor();
+  assert.equal(await livePanel.locator("main article").count(), 2);
+  await livePanel.screenshot({path:fileURLToPath(new URL("history-this-mac-360-dark.png",output)),fullPage:true});
+  await livePanel.getByRole("navigation").getByRole("button", {name:"Providers",exact:true}).click();
+  await livePanel.getByText("83% used", {exact:true}).waitFor();
+  await livePanel.getByText("Stale", {exact:true}).waitFor();
+  assert.equal(await livePanel.getByText("50% used", {exact:true}).count(), 0);
+  assert.equal(await livePanel.getByText("Fixture account", {exact:true}).count(), 0);
+  assert.equal(await livePanel.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await livePanel.screenshot({path:fileURLToPath(new URL("providers-this-mac-360-dark.png",output)),fullPage:true});
+  const refresh = livePanel.getByRole("button", {name:"Refresh",exact:true});
+  await refresh.focus();
+  await livePanel.keyboard.press("Enter");
+  await livePanel.getByText("Couldn’t read Orca’s account tracker.", {exact:false}).waitFor();
+  assert.equal(await livePanel.evaluate(() => document.activeElement.id), "refresh-quota");
+  assert.equal(await livePanel.getByText("83% used", {exact:true}).count(), 0);
+  await livePanel.getByRole("button", {name:"Preview",exact:true}).click();
+  await livePanel.getByText("Fixture data", {exact:true}).waitFor();
+  await livePanel.getByRole("navigation").getByRole("button", {name:"Overview",exact:true}).click();
+  await livePanel.getByRole("heading", {name:"POS release verification",exact:true}).waitFor();
+  await livePanel.getByRole("button", {name:"This Mac",exact:true}).click();
+  await livePanel.getByText("Showing 2 local dispatches", {exact:false}).waitFor();
+  assert.equal(await livePanel.getByText("POS release verification", {exact:true}).count(), 0);
+  await livePanel.getByRole("button", {name:"Set up failover"}).click();
+  await livePanel.getByLabel("Orca run").selectOption("run_one");
+  await livePanel.getByLabel("Ready task").selectOption("task_one");
+  await livePanel.getByLabel("Local worktree path").fill("/work trees/release");
+  await livePanel.getByRole("button", {name:"Enable automatic failover"}).click();
+  await livePanel.getByRole("dialog").getByRole("button", {name:"Enable failover",exact:true}).click();
+  await livePanel.getByText("Automatic failover is enabled.", {exact:true}).waitFor();
+  await livePanel.screenshot({path:fileURLToPath(new URL("failover-armed-360-dark.png",output)),fullPage:true});
+  await livePanel.getByRole("button", {name:"Pause failover"}).click();
+  await livePanel.getByText("Automatic failover is paused.", {exact:true}).waitFor();
+  await livePanel.getByRole("button", {name:"Start Muse now"}).click();
+  await livePanel.screenshot({path:fileURLToPath(new URL("failover-confirm-360-dark.png",output)),fullPage:true});
+  await livePanel.getByRole("dialog").getByRole("button", {name:"Start worker",exact:true}).click();
+  await livePanel.getByText("ctx_test", {exact:true}).waitFor();
+  assert.equal(await livePanel.getByRole("button", {name:"Start Muse now"}).isDisabled(), true);
+  assert.deepEqual(await livePanel.evaluate(() => window.routeRequests), [
+    ["route.arm", {run:"run_one", task:"task_one", worktree:"/work trees/release"}],
+    ["route.start", {run:"run_one", task:"task_one", worktree:"/work trees/release"}]
+  ]);
+  assert.equal(await livePanel.getByText("Local drafts", {exact:true}).count(), 0);
+  assert.equal(await livePanel.getByText("Read only", {exact:true}).count(), 0);
+  assert.equal(await livePanel.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await livePanel.screenshot({path:fileURLToPath(new URL("failover-started-360-dark.png",output)),fullPage:true});
+  await localQuota.close();
+  console.log("Host bridge", "live activity, quota, explicit preview, arm, pause, confirmed single-worker launch");
+
   for (const width of [360, 500, 768, 1280]) {
     for (const colorScheme of ["light", "dark"]) {
       const context = await chrome.newContext({viewport:{width,height:870}, colorScheme});
@@ -127,6 +215,7 @@ try {
   let rank = page.locator(".rank .model");
   assert.equal(await rank.first().textContent(), "Astra 6.2");
   const rows = page.locator(".rank");
+  await rows.nth(1).scrollIntoViewIfNeeded();
   await rows.nth(0).locator(".grip").dragTo(rows.nth(1));
   assert.equal(await rank.first().textContent(), "Sol 6.2");
   await page.getByRole("button", {name:"Restore defaults"}).click();
@@ -251,11 +340,23 @@ try {
     await panel.getByRole("button", {name:"Worker",exact:true}).click();
     await panel.getByRole("button", {name:"Move Muse Spark 1.3 up"}).click();
     const fallback = panel.getByRole("checkbox", {name:"Use one worker when leaders run out of quota"});
+    const enabled = panel.getByRole("checkbox", {name:"Enable fallback",exact:true});
+    await enabled.uncheck();
+    assert.equal(await fallback.isDisabled(), true);
+    await enabled.check();
+    assert.equal(await fallback.isEnabled(), true);
     assert.equal(await fallback.isChecked(), false);
     await fallback.focus();
     await panel.keyboard.press("Space");
     assert.equal(await fallback.isChecked(), true);
     assert.equal(await panel.evaluate(() => document.activeElement.id), "single-worker-toggle");
+    const fiveHour = panel.getByLabel("Five-hour limit");
+    const weekly = panel.getByLabel("Weekly limit");
+    assert.equal(await fiveHour.inputValue(), "wait");
+    assert.equal(await weekly.inputValue(), "failover");
+    await fiveHour.selectOption("failover");
+    assert.equal(await panel.evaluate(() => document.activeElement.id), "muse-quota-five_hour");
+    await weekly.selectOption("wait");
     await panel.getByRole("button", {name:"Save preset version"}).click();
     await panel.getByRole("status").getByText("Preset version saved.", {exact:false}).waitFor();
     assert.equal(await panel.evaluate(() => localStorage.getItem("delivery-control-draft-v1")), legacy);
@@ -280,12 +381,21 @@ try {
     assert.equal(a.bundle.preset.version,1);
     assert.equal(b.bundle.preset.version,2);
     assert.equal(b.bundle.preset.policy.routing.single_worker_fallback, true);
+    assert.deepEqual(b.bundle.preset.policy.routing.muse_quota, {five_hour:"failover", weekly:"wait"});
+    const trial = JSON.parse(controller(presetState, "supervised-prepare", "--task", worker,
+      "--trial", join(presetState, "supervised-trial"), "--worktree", presetState, "--run", "browser-trial"));
+    assert.deepEqual(trial.preset, b.receipt.binding);
+    assert.deepEqual(trial.quota, b.bundle.preset.policy.routing.muse_quota);
     await panel.reload();
     await panel.getByRole("navigation").getByRole("button", {name:"Failover",exact:true}).click();
     await panel.getByLabel("Preset editor").selectOption(implementation);
     await panel.getByRole("button", {name:"Worker",exact:true}).click();
     assert.equal(await fallback.isChecked(), true);
     assert.equal(await panel.locator(".rank .model").first().textContent(),"Muse Spark 1.3");
+    assert.equal(await fiveHour.inputValue(), "failover");
+    assert.equal(await weekly.inputValue(), "wait");
+    await panel.screenshot({path:fileURLToPath(new URL("muse-quota-preset-360-dark.png",output)),fullPage:true});
+    assert.equal(await panel.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);
     await panel.getByRole("button", {name:"Sessions",exact:true}).click();
     await panel.getByLabel("Fixture session").selectOption(worker);
     await panel.getByRole("button", {name:"Export assignment JSON"}).waitFor();
@@ -304,7 +414,7 @@ try {
     await panel.screenshot({path:fileURLToPath(new URL("sessions-preset-360-dark.png",output)),fullPage:true});
     assert.equal(await panel.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);
     assert.deepEqual(errors,[]);
-    console.log("U06 named presets, immutable versions, UI export to controller, distinct dispatches, restart, pin lock");
+    console.log("U06 named presets, immutable versions, quota rules in supervised brief, distinct dispatches, restart, pin lock");
     const singleState = await mkdtemp(join(tmpdir(), "delivery-solo-browser-"));
     try {
       const solo = JSON.parse(controller(singleState, "prepare-demo", "--single-worker"));

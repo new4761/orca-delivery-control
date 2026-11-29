@@ -2,10 +2,11 @@
   "manifestVersion": 2,
   "id": "delivery-control",
   "name": "Delivery Control",
-  "version": "0.2.0",
-  "description": "Review fixture execution, policy drafts, quota observations and recovery history.",
+  "version": "0.4.0",
+  "description": "See local provider quota and start a single Muse worker for an Orca task, manually or when Claude and Codex reach their limits.",
   "engines": { "orca": ">=1.4.281" },
-  "execution": "sandboxed-ui",
+  "execution": "trusted-worker",
+  "main": "worker/quota.mjs",
   "pluginApi": 1,
   "contributes": {
     "panels": [{
@@ -14,6 +15,12 @@
       "icon": "puzzle",
       "entry": "panel/index.html",
       "ui": "html"
+    }],
+    "statusBarItems": [{
+      "id": "delivery-failover",
+      "text": "Delivery failover",
+      "icon": "activity",
+      "tooltip": "Local single-worker failover"
     }]
   },
   "capabilities": [{ "kind": "storage:own" }]

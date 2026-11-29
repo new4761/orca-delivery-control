@@ -9,7 +9,8 @@ SOURCE = ROOT / "ui"
 def contents():
     policy = json.loads((ROOT / "delivery_control/default-policy.json").read_text())
     fixture = json.loads((ROOT / "fixtures/overview.json").read_text())
-    data = json.dumps(dict(policy=policy, fixture=fixture), ensure_ascii=False).replace("<", "\\u003c")
+    version = json.loads((ROOT / "orca-plugin.json").read_text())["version"]
+    data = json.dumps(dict(policy=policy, fixture=fixture, version=version), ensure_ascii=False).replace("<", "\\u003c")
     return """<!doctype html>
 <html lang="en">
 <head>

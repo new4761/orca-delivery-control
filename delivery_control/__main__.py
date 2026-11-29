@@ -82,8 +82,8 @@ def parse():
     prepare.add_argument("--trial", type=Path, required=True, help="New private trial directory")
     prepare.add_argument("--worktree", type=Path, required=True)
     prepare.add_argument("--run", required=True, help="Exact run created separately in the local Orca runtime")
-    prepare.add_argument("--five-hour", choices=("wait", "failover"), default=supervised.QUOTA_POLICY["five_hour"],
-                         help="Five-hour quota policy for this disposable trial")
+    prepare.add_argument("--five-hour", choices=("wait", "failover"),
+                         help="Set the five-hour action when the assigned preset has no Muse quota policy")
     supervised_check = commands.add_parser("supervised-check", help="Read Orca evidence for an exact preset trial")
     supervised_check.add_argument("--trial", type=Path, required=True)
     supervised_check.add_argument("--run", required=True)

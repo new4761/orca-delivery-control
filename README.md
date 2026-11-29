@@ -1,18 +1,31 @@
 # Orca Delivery Control
 
-Orca sidebar and local controller for reviewing long-running work, policy drafts, and recovery checkpoints. The controller uses Python's standard library and a local SQLite ledger. The sidebar displays timestamps in the Mac's local time. The sidebar and delivery rehearsal use fixtures. An opt-in CLI can read live quota and resume a bounded text task in a fresh provider session.
+Orca sidebar for local worker activity, provider quota, and single-worker failover. A separate Python controller supports checkpoint and workflow rehearsals using a local SQLite ledger.
 
-Version 0.2.0 adds named failover presets, per-session assignments, and optional single-worker fallback in the fixture controller. The live CLI adds a standalone mode pinned to one provider for read-only text tasks.
+Version 0.4.0 opens **This Mac** by default. Overview and History show recent local Orca dispatches. Providers shows quota from Orca's account tracker. Failover starts one real Muse worker for a task you select. **Preview** contains the sample and controller snapshot import.
 
 ## Install the sidebar
 
 Use Orca 1.4.281 or later. Install the sidebar with:
 
 ```sh
-orca plugin install new4761/orca-delivery-control --json
+orca plugin install new4761/orca-delivery-control@master --json
 ```
 
-For an existing local checkout, run `orca plugin install "$PWD"` from the repository root. Orca displays the requested access and provides the command to run after you approve it. The panel requests its own storage for drafts and imports. Open **Delivery Control** in Orca, or open [panel/index.html](panel/index.html) directly in a browser for the fixture preview.
+For an existing local checkout, run `orca plugin install "$PWD"` from the repository root. Orca displays the requested access and provides the approval command. The trusted worker calls the local Orca CLI to read quota and tasks and to start the selected Muse worker. The plugin stores its failover setting and attempt records on the Mac where you enable it.
+
+## Start one worker when leaders are out of quota
+
+1. On the Mac that will run Muse, open **Delivery Control → This Mac → Failover**.
+2. Choose the Orca run, a ready unassigned task, and the absolute path of a registered local worktree. Put the task instructions and any checkpoint in the Orca task itself.
+3. Select **Start Muse now** to run Muse Spark 1.3 at High immediately, or **Enable automatic failover** to wait until Orca confirms that both Claude and Codex are out of quota.
+4. Use **Refresh status** for the launch receipt and **History** for worker activity. **Pause failover** stops future automatic attempts for an armed task.
+
+Orca must be open for automatic checks. The plugin checks quota every minute and waits when a leader's quota reading is missing, stale, or inconclusive. A confirmed Muse limit holds the task until capacity returns. When Muse quota is unknown, the plugin can make one launch attempt for the selected task. If Orca loses the launch receipt, check the task in Orca before proceeding.
+
+This setting applies to a ready task's first dispatch on the current Mac. Home Chats and tasks with a prior dispatch use Orca's own handoff and retry procedures.
+
+If you need a new task, create a run using `orca orchestration run-create --objective "Your goal"`. Use the returned run ID with `orca orchestration task-create --run "$orca_run" --spec-file task.md`, then use the returned task ID with `orca orchestration task-update --run "$orca_run" --id "$orca_task" --status ready`. Select **Refresh status** to load the run and task.
 
 ## Sync Delivery Control and the State Machine workflow
 
@@ -24,7 +37,7 @@ On each Mac, use Orca 1.4.281 or later with the **State Machine** plugin enabled
    orca plugin update new4761.delivery-control --json
    ```
 
-   If Orca asks for approval, review the requested access and use the approval command it provides. Note the installed Git commit. A branch install follows that branch, a version-tag install follows newer version tags, and a commit pin stays fixed.
+   If Orca asks for approval, review the requested access and use the approval command it provides. Install from `@master` to switch an existing installation to the release branch. A commit pin stays fixed.
 2. On GitHub, browse the repository at that commit. Open `docs/long-running-task.state-machine.json`, select **Raw**, and copy the JSON.
 3. In Orca, go to **State Machine → Workflows → Import document**, paste the JSON, and select **Import**. A document with the same ID replaces the saved copy when you confirm. If you edited that copy in Orca, use **Export .json** before replacing it.
 4. Open the **Delivery Control** sidebar. In **State Machine → Saved workflows**, open **Delivery Control · Long-running task** and check that the graph loads.
@@ -44,9 +57,9 @@ python3 -B -m delivery_control --state "$fixture_dir" handoff --goal fixture-pos
 python3 -B -m delivery_control --state "$fixture_dir" status --json
 ```
 
-The handoff reads a fixture waiting for CI with a saved worker checkpoint. Paste the status JSON into **Delivery Control → Overview → Import status** to inspect the same state in the sidebar. To run the full rehearsal, use a fresh state directory and run `demo` without `--overview`. The fixture watchdog detects quota exhaustion, verifies the old executor stopped, and resumes the same task from its checkpoint with the next eligible model. It retries routing when a later poll confirms availability.
+The handoff reads a fixture waiting for CI with a saved worker checkpoint. Paste the status JSON into **Delivery Control → Overview → Preview → Import status** to inspect the same state in the sidebar. To run the full rehearsal, use a fresh state directory and run `demo` without `--overview`. The fixture watchdog detects quota exhaustion, verifies the old executor stopped, and resumes the same task from its checkpoint with the next eligible model. It retries routing when a later poll confirms availability.
 
-Orca supports handoff messages between bots. It also supports replacing a supervised worker on the same orchestration task with `worker-stop` and `worker-start --retry-of`. The plugin's unattended watchdog runs against the rehearsal fixture. Automatic failover for Home Chat still needs a live adapter for usage-limit events and queue ownership.
+Orca supports handoff messages between bots. It also supports replacing a supervised worker on the same orchestration task with `worker-stop` and `worker-start --retry-of`. The Python watchdog used in this section runs against the rehearsal fixture.
 
 To onboard another AI, give it the checkout location, ledger directory, and exact goal ID with this prompt:
 
@@ -54,7 +67,7 @@ To onboard another AI, give it the checkout location, ledger directory, and exac
 
 ## Named failover presets and fixture sessions
 
-In **Failover → Presets**, create named policies and save immutable versions. In **Failover → Sessions**, assign a version to a task from an imported controller status. The assignment is a local draft until explicitly applied using `preset-apply`. The fixture controller enforces the exact assigned version for dispatch and recovery; started tasks cannot be reassigned.
+In **Preview → Failover → Presets**, create named policies and save immutable versions. In **Preview → Failover → Sessions**, assign a version to a task from an imported controller status. Use `preset-apply` to apply the assignment. The fixture controller enforces the assigned version for dispatch and recovery. Assign a version before starting a task.
 
 ### Run with one worker
 
@@ -64,7 +77,7 @@ To start a fixture with no leader, use `prepare-demo --single-worker` in a fresh
 
 On either Mac, use [`live-start --provider muse --single-worker`](#resume-an-isolated-task-with-live-providers) for a standalone read-only task when Codex and Claude are unavailable. The runner checks Muse quota on that Mac and keeps the task pinned to Muse across `live-continue`. The preset switch above runs in the fixture controller. Automatic Home Chat handoff still requires a live adapter.
 
-See [the session presets guide](docs/03-SESSION-PRESETS.md) for a complete local rehearsal, version semantics, and the native integration blocker. No live Orca session assignment or live policy enforcement is implemented. The separate isolated live text-task CLI below remains unchanged.
+See the session presets guide for the full controller rehearsal and the supervised retry procedure. [Session presets](docs/03-SESSION-PRESETS.md)
 
 ## Resume an isolated task with live providers
 

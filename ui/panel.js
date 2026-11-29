@@ -6,6 +6,7 @@ const host = window.orca;
 const draftKey = "delivery-control-draft-v1";
 const snapshotKey = "delivery-control-snapshot-v1";
 const presetKey = "delivery-control-presets-v1";
+const museQuotaDefaults = {five_hour:"wait", weekly:"failover"};
 const names = ["Overview", "Failover", "Providers", "History"];
 const providerNames = { codex: "Codex", muse: "Muse", claude: "Claude" };
 const clone = value => JSON.parse(JSON.stringify(value));
@@ -30,6 +31,12 @@ let simulation = "healthy", trace = null, filter = {}, busy = false;
 let catalog = {revision:0, presets:[], assignments:[]}, catalogReady = false, catalogBusy = false;
 let editorPreset = "", legacyDraft = clone(defaults.policy), sessionChoice = "", assignChoice = "";
 let failoverView = "presets";
+const hasHostBridge = typeof host?.plugin?.request === "function";
+let liveSource = hasHostBridge, quota = null, quotaLoading = false, quotaError = false;
+let activity = null, activityLoading = false, activityError = false;
+const routeForm = {run:"", task:"", worktree:""};
+let route = null, routeRuns = [], routeTasks = [], routeBusy = false;
+let routeError = "", routeInitialized = false;
 
 function el(tag, cls, ...children) {
   const element = document.createElement(tag);
@@ -94,6 +101,7 @@ function dialog(title, ...content) {
   });
   document.body.append(modal);
   modal.showModal();
+  return modal;
 }
 function textDialog(title, copy, value) {
   const text = el("textarea", "");
@@ -530,24 +538,42 @@ function failover() {
     draft.routing.single_worker_fallback = singleWorker.checked;
     changed(); render(); document.getElementById("single-worker-toggle")?.focus();
   };
-  const singleWorkerHelp = small("Apply this preset to the worker session. The controller needs confirmed quota for every enabled leader and a ready worker.");
+  const singleWorkerHelp = small("Fixture only. Assign this preset to the worker session to rehearse the handoff.");
   singleWorkerHelp.id = "single-worker-help";
+  const quotaRules = editorPreset && el("fieldset", "stack",
+    el("legend", "", "Muse quota in supervised trials"),
+    small("The trial uses this preset version. It holds if the quota window is unknown."),
+    [["five_hour", "Five-hour limit"], ["weekly", "Weekly limit"]].map(([windowName, title]) => {
+      const current = draft.routing.muse_quota ?? museQuotaDefaults;
+      const field = selectField(title, [["wait", "Wait for reset"], ["failover", "Switch to Codex if ready"]],
+        current[windowName], value => {
+          draft.routing.muse_quota = {...(draft.routing.muse_quota ?? museQuotaDefaults), [windowName]:value};
+          changed();
+          render();
+          document.getElementById("muse-quota-" + windowName)?.focus();
+        });
+      const select = field.querySelector("select");
+      select.id = "muse-quota-" + windowName;
+      select.disabled = !checkbox.checked;
+      return field;
+    }));
   const initial = card(el("div", "between", el("h2", "", editorPreset ? "Preset policy" : "Policy draft"), button("Review changes", showDiff)),
     editorPreset ? small("Immutable saved version · " + (dirty ? "Local edits" : "Saved locally")) :
       small("Active r" + (view.active_revision ?? "–") + " · Controller draft r" +
       (view.draft_revision ?? "–") + (dirty ? " · Local edits" : baselineRevision ? " · Saved locally" : "")),
+    el("div", "settings stack", el("label", "", checkbox, "Enable fallback"),
+      el("div", "", el("label", "", singleWorker, "Use one worker when leaders run out of quota"), singleWorkerHelp)),
     el("div", "segment", roleButton("leader"), roleButton("worker")),
     el("ol", "rank-list", ranks().map(rankRow)),
-    el("div", "settings stack", el("label", "", checkbox, "Enable fallback"),
-      el("div", "", el("label", "", singleWorker, "Use one worker when leaders run out of quota"), singleWorkerHelp),
-      fields([["Failback", "Next safe boundary"], ["Temporary limit", "Wait"], ["Concurrency", "1 leader / 1 worker"]]),
+    el("div", "settings stack", fields([["Failback", "Next safe boundary"], ["Concurrency", "1 leader / 1 worker"]]),
       button("Validate mapping", () => notify("Structure valid. " +
         ["leader", "worker"].flatMap(r => draft.roles[r].models).filter(row => row.enabled).length +
         " enabled models need live mapping evidence.")),
       button("Restore defaults", () => {
         draft = clone(defaults.policy); changed(); render(); document.getElementById("role-" + role)?.focus();
       })),
-    explain("Live activation unavailable", "Save changes locally or export the draft for manual controller review."));
+    quotaRules,
+    explain("Live activation unavailable", "Existing Orca bots and Home Chats do not use these presets."));
   const simulationCard = card(el("h2", "", "Simulate route"),
     selectField("Fixture condition", [["healthy","All models ready"],["first_exhausted","First enabled model exhausted"],
       ["unknown","First enabled model unknown"],["all_exhausted","All models exhausted"],["no_work","No runnable work"]],
@@ -562,8 +588,167 @@ function failover() {
       trace.items.map(([model, status]) => el("div", "between", el("span", "", model), pill(status)))));
   return [switcher, presetPanel(), initial, simulationCard];
 }
+
+async function updateRoute(method, input) {
+  if (routeBusy) return;
+  routeBusy = true;
+  routeError = "";
+  const onFailover = () => liveSource && page === "Failover";
+  if (onFailover()) renderKeepingFocus();
+  const request = (name, data, timeoutMs = 25_000) =>
+    host.plugin.request("route." + name, data ?? null, {timeoutMs});
+  try {
+    if (method === "load") {
+      const [state, recent] = await Promise.all([request("state"), request("runs")]);
+      route = state;
+      routeRuns = recent.runs;
+      if (!routeInitialized && route.target) Object.assign(routeForm, route.target);
+      routeInitialized = true;
+      routeTasks = routeForm.run ? (await request("tasks", {run:routeForm.run})).tasks : [];
+    } else if (method === "tasks") {
+      routeTasks = (await request("tasks", {run:routeForm.run})).tasks;
+    } else {
+      const result = await request(method, input, 60_000);
+      if (result.error) throw new Error(result.error);
+      route = result;
+    }
+  } catch (error) {
+    routeError = error instanceof Error ? error.message : "Orca could not verify failover.";
+    if (method === "start") {
+      try { route = await request("state"); } catch { /* Preserve the refresh action. */ }
+    }
+  } finally {
+    routeBusy = false;
+    if (onFailover()) renderKeepingFocus();
+  }
+}
+
+function confirmRoute(method) {
+  const target = {...routeForm};
+  const manual = method === "start";
+  const title = manual ? "Start one Muse worker now?" : "Enable automatic failover?";
+  const task = routeTasks.find(row => row.id === target.task)?.title || target.task;
+  const modal = dialog(title,
+    el("p", "", manual ? "Orca will start a new Muse worker for this task." :
+      "Orca will start one Muse worker for this task when both Claude and Codex are confirmed out of quota."),
+    small("If Muse quota is unknown, Orca can still make one launch attempt."),
+    fields([["Task", task], ["Worktree", target.worktree]]),
+    button(manual ? "Start worker" : "Enable failover", () => {
+      modal.close();
+      return updateRoute(method, target);
+    }, {cls:"primary"}));
+  const cancel = modal.lastElementChild.querySelector("button");
+  cancel.textContent = "Cancel";
+  cancel.focus();
+}
+
+function liveFailover() {
+  const path = el("input", "text-input");
+  path.id = "route-worktree";
+  path.value = routeForm.worktree;
+  path.placeholder = "/path/to/worktree";
+  path.autocomplete = "off";
+  path.spellcheck = false;
+  path.disabled = routeBusy;
+  const options = (items, selected, placeholder) => [
+    ["", placeholder], ...items.map(item => [item.id, item.title]),
+    ...(selected && !items.some(item => item.id === selected) ?
+      [[selected, route?.target?.task === selected ? route.target.title : selected]] : [])
+  ];
+  const runField = selectField("Orca run", options(routeRuns, routeForm.run, "Select a recent run"), routeForm.run, value => {
+    routeForm.run = value;
+    routeForm.task = "";
+    routeTasks = [];
+    if (value) updateRoute("tasks");
+    else renderKeepingFocus();
+  });
+  const taskField = selectField("Ready task", options(routeTasks, routeForm.task,
+    routeForm.run && !routeTasks.length ? "No tasks ready for first dispatch" : "Select a task"),
+    routeForm.task, value => { routeForm.task = value; renderKeepingFocus(); });
+  const runSelect = runField.querySelector("select");
+  const taskSelect = taskField.querySelector("select");
+  runSelect.id = "route-run";
+  taskSelect.id = "route-task";
+  runSelect.disabled = routeBusy;
+  taskSelect.disabled = routeBusy || !routeForm.run;
+  const start = button("Start Muse now", () => confirmRoute("start"), {id:"route-start", cls:"primary"});
+  const arm = button("Enable automatic failover", () => confirmRoute("arm"), {id:"route-arm"});
+  const locked = route?.mode === "launching" || (["started", "unknown"].includes(route?.mode) &&
+    route.target.run === routeForm.run && route.target.task === routeForm.task);
+  function updateButtons() {
+    const available = !routeBusy && !locked && routeTasks.some(row => row.id === routeForm.task) &&
+      routeForm.worktree.startsWith("/");
+    start.disabled = !available;
+    arm.disabled = !available || (route?.mode === "armed" && ["run", "task", "worktree"].every(
+      key => route.target[key] === routeForm[key]));
+  }
+  updateButtons();
+  path.oninput = () => { routeForm.worktree = path.value; updateButtons(); };
+  const stateNames = {off:"Off", armed:"Armed", paused:"Paused", launching:"Starting", started:"Started", unknown:"Check in Orca"};
+  const routeStatus = card(
+    el("div", "between", el("h2", "", "Failover status"),
+      route && pill(stateNames[route.mode], route.mode === "unknown" ? "warn" : "")),
+    el("p", "", route?.message || "Reading Orca’s failover settings…"),
+    route?.target && fields([["Task", route.target.title], ["Worktree", route.target.worktree],
+      ...(route.receipt ? [["Dispatch", route.receipt]] : [])]),
+    el("div", "toolbar", button("Refresh status", () => updateRoute("load"), {id:"route-refresh", disabled:routeBusy}),
+      route?.mode === "armed" && button("Pause failover", () => updateRoute("pause"),
+        {id:"route-pause", disabled:routeBusy})));
+  routeStatus.setAttribute("aria-live", "polite");
+  return [routeStatus, card(el("h2", "", "Single-worker failover"), small("Muse Spark 1.3 · High"),
+    small("Choose a ready, unassigned Orca task and the worktree where Muse should run."),
+    runField, taskField, el("label", "stack", el("span", "small", "Local worktree path"), path),
+    routeError && explain("Failover needs attention", routeError),
+    el("div", "toolbar", start, arm))];
+}
+
+async function refreshQuota() {
+  if (quotaLoading) return;
+  quotaLoading = true;
+  quotaError = false;
+  if (page === "Providers") {
+    // Keep focus on the same control while the request runs.
+    const control = document.getElementById("refresh-quota");
+    if (control) control.textContent = "Reading quota…";
+  }
+  try {
+    const response = await host.plugin.request("quota.read", null, {timeoutMs: 10_000});
+    if (!Array.isArray(response)) throw new Error("Invalid quota response");
+    quota = response;
+  } catch {
+    quota = null;
+    quotaError = true;
+  } finally {
+    quotaLoading = false;
+    if (page === "Providers" && liveSource) renderKeepingFocus();
+  }
+}
+function liveProviderCards() {
+  const windowTitles = {session:"Session", weekly:"Weekly", monthly:"Monthly", fableWeekly:"Fable weekly"};
+  const copy = quotaError ? "Couldn’t read Orca’s account tracker. Refresh to try again." :
+    "Quota from Orca’s account tracker on this Mac.";
+  return [line("Provider quota", button(quotaLoading ? "Reading quota…" : "Refresh", refreshQuota, {id:"refresh-quota"})),
+    small(copy),
+    ...Object.entries(providerNames).map(([provider, name]) => {
+      const reading = quota?.find(row => row.provider === provider);
+      const observed = reading?.observedAt;
+      const ageMs = Date.now() - observed;
+      const fresh = ageMs >= 0 && ageMs <= 300_000;
+      const rows = reading?.status === "ok" && fresh ? Object.entries(reading.windows ?? {})
+        .filter(([key, window]) => Object.hasOwn(windowTitles, key) &&
+          Number.isFinite(window?.usedPercent) && (window.resetsAt == null || window.resetsAt > Date.now())) : [];
+      const state = rows.length ? "Reported" : reading?.status === "error" ? "Tracker error" :
+        reading?.status === "ok" && observed && !fresh ? "Stale" : "Unknown";
+      return card(el("div", "between", el("h3", "", name), pill(state, state === "Tracker error" || state === "Stale" ? "warn" : "")),
+        observed && small("Tracker updated " + timestamp(observed / 1000)),
+        rows.map(([key, window]) => fields([[windowTitles[key], window.usedPercent + "% used"],
+          ["Reset", timestamp(window.resetsAt == null ? null : window.resetsAt / 1000)]])),
+        !rows.length && small(quotaLoading && !quota ? "Reading quota…" : "No current quota window was reported."));
+    })];
+}
 function providers() {
-  return [line("Provider observations", pill("Fixture data", "mode")),
+  if (liveSource) return liveProviderCards();
+  return [line("Provider observations", pill(imported ? "Imported snapshot" : "Fixture data", "mode")),
     small("Snapshots report known signals and their recorded scope. Missing usage is shown as unknown."),
     ...view.providers.map(p => card(
       el("div", "between", el("h3", "", providerNames[p.name] || label(p.name)), pill(p.models.length ? "Observed" : "Unknown")),
@@ -574,6 +759,74 @@ function providers() {
         return details(model.alias || model.model, fields([["Availability", status], ["Observed", timestamp(model.observed)],
           ["Quota scope", model.scope || "Unknown"], ["Recheck", timestamp(model.reset)], ["Remaining", "Unknown"]]));
       }) : small("No scoped observation available.")))];
+}
+const showsActivity = () => page === "Overview" || page === "History";
+
+async function refreshActivity() {
+  if (activityLoading) return;
+  activityLoading = true;
+  activityError = false;
+  if (liveSource && showsActivity()) renderKeepingFocus();
+  try {
+    const response = await host.plugin.request("activity.read", null, {timeoutMs:10_000});
+    if (!Array.isArray(response?.workers)) throw new Error("Invalid activity response");
+    activity = response;
+  } catch {
+    activity = null;
+    activityError = true;
+  } finally {
+    activityLoading = false;
+    if (liveSource && showsActivity()) renderKeepingFocus();
+  }
+}
+
+function liveActivity(historyView = false) {
+  const workers = activity?.workers;
+  const copy = activityLoading ? "Reading Orca’s worker records…" : activityError ?
+    "Couldn’t read Orca’s worker records on this Mac." : !workers?.length ?
+    "No local dispatches were returned." : activity.hasMore ?
+    `Showing ${workers.length} local dispatches from the newest page. Older records are available in Orca.` :
+    `Showing ${workers.length} local ${workers.length === 1 ? "dispatch" : "dispatches"}.`;
+  const refresh = button("Refresh", refreshActivity, {id:"refresh-activity"});
+  const content = historyView ? workers?.map(worker => el("article", "event",
+    el("div", "between", el("h3", "", providerNames[worker.provider] || (worker.provider ? label(worker.provider) : "Worker")),
+      pill(label(worker.dispatch), worker.dispatch === "failed" ? "warn" : "")),
+    fields([["Terminal", label(worker.terminal)], ["Observed", timestamp(worker.observedAt == null ? null : worker.observedAt / 1000)]]))) :
+    workers?.length > 0 && fields([["Dispatched", workers.filter(row => row.dispatch === "dispatched").length],
+      ["Completed", workers.filter(row => row.dispatch === "completed").length],
+      ["Failed", workers.filter(row => row.dispatch === "failed").length],
+      ["Other", workers.filter(row => !["dispatched", "completed", "failed"].includes(row.dispatch)).length]]);
+  return [card(el("div", "between", el("h2", "", "Orca worker activity"), refresh), small(copy), content,
+    !historyView && workers?.length > 0 && wrap(button("View worker history", () => navigate("History")))),
+    !historyView && card(el("h2", "", "Single-worker failover"),
+      small("Start one Muse worker for a ready Orca task on this Mac."),
+      wrap(button("Set up failover", () => navigate("Failover"))))];
+}
+
+function refreshVisibleSource() {
+  if (!liveSource) return;
+  if (page === "Providers") refreshQuota();
+  if (page === "Failover") updateRoute("load");
+  if (showsActivity()) refreshActivity();
+}
+
+function sourceChooser() {
+  const options = el("div", "segment", [[true, "This Mac"], [false, "Preview"]].map(([live, name]) => {
+    const id = "data-source-" + live;
+    const control = button(name, () => {
+      if (liveSource === live) return;
+      liveSource = live;
+      if (live && failoverView === "sessions") failoverView = "presets";
+      render();
+      document.getElementById(id)?.focus();
+      refreshVisibleSource();
+    }, {id});
+    control.setAttribute("aria-pressed", String(liveSource === live));
+    return control;
+  }));
+  options.setAttribute("role", "group");
+  options.setAttribute("aria-label", "Data source");
+  return options;
 }
 const titles = {
   launch_intent:"Launch requested", launch_claimed:"Execution accepted", continuation_held:"Continuation held",
@@ -607,6 +860,7 @@ function navigate(name) {
     render();
     root.querySelector("[aria-current=page]").focus();
     window.scrollTo(0, 0);
+    refreshVisibleSource();
   }
 }
 function render() {
@@ -617,17 +871,28 @@ function render() {
   };
   const nav = el("nav", "tabs", names.map(tab));
   nav.setAttribute("aria-label", "Delivery Control");
-  const source = imported ? "Disconnected · Last observed" : "Fixture preview";
+  const source = liveSource ? "This Mac · v" + defaults.version :
+    (imported ? "Disconnected · Last observed" : "Fixture preview") + " · " + timestamp(view.observed_ts);
   const header = el("header", "", el("div", "brand",
     el("div", "mark", "⇄"), el("div", "brand-content", el("h1", "", "Delivery Control"),
-      small(source + " · " + timestamp(view.observed_ts))),
-    pill("Dry run", "mode")), nav);
+      small(source)),
+    !liveSource && pill("Preview", "mode")), nav);
   header.querySelector(".mark").setAttribute("aria-hidden", "true");
-  const draw = {Overview:overview, Failover:failover, Providers:providers, History:history};
-  root.replaceChildren(header, el("main", "", draw[page]()));
+  const draw = {Overview:liveSource ? liveActivity : overview, Failover:liveSource ? liveFailover : failover, Providers:providers,
+    History:liveSource ? () => liveActivity(true) : history};
+  root.replaceChildren(header, el("main", "", hasHostBridge && sourceChooser(), draw[page]()));
+}
+
+function renderKeepingFocus() {
+  const currentId = document.activeElement?.id;
+  const activeTab = document.activeElement?.getAttribute("aria-current") === "page";
+  render();
+  if (currentId) document.getElementById(currentId)?.focus();
+  if (activeTab) root.querySelector("[aria-current=page]")?.focus();
 }
 
 render();
+refreshVisibleSource();
 (async () => {
   try {
     const saved = await readLocal();
@@ -638,13 +903,13 @@ render();
     legacyDraft = clone(draft);
     ready = true;
   } catch {
-    notify("Local draft storage is unavailable.");
+    if (!liveSource) notify("Local draft storage is unavailable.");
   }
   try {
     catalog = checkedCatalog(await readLocal(presetKey));
     catalogReady = true;
   } catch (error) {
-    notify("Preset catalog unavailable: " + error.message);
+    if (!liveSource) notify("Preset catalog unavailable: " + error.message);
   }
   try {
     const cache = await readLocal(snapshotKey);
@@ -653,9 +918,7 @@ render();
       imported = true;
     }
   } catch {
-    notify("The saved snapshot could not be opened.");
+    if (!liveSource) notify("The saved snapshot could not be opened.");
   }
-  const current = document.activeElement?.getAttribute("aria-current");
-  render();
-  if (current === "page") root.querySelector("[aria-current=page]").focus();
+  renderKeepingFocus();
 })();

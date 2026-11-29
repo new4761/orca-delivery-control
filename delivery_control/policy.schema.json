@@ -143,6 +143,19 @@
           "type": "boolean",
           "default": false
         },
+        "muse_quota": {
+          "type": "object",
+          "properties": {
+            "five_hour": {
+              "enum": ["wait", "failover"]
+            },
+            "weekly": {
+              "enum": ["wait", "failover"]
+            }
+          },
+          "required": ["five_hour", "weekly"],
+          "additionalProperties": false
+        },
         "parallel_fallback": {
           "const": false
         },
