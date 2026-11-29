@@ -1,0 +1,11 @@
+.DS_Store
+.artifacts/
+.orca/
+.venv/
+__pycache__/
+node_modules/
+state/
+*.sqlite*
+*.db
+*.db-wal
+*.db-shm

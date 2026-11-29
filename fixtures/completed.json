@@ -1,0 +1,682 @@
+{
+  "schema_version": 1,
+  "source": "fixture",
+  "mode": "dry_run",
+  "observed_at": "2026-11-29T07:46:28+00:00",
+  "observed_ts": 1795938388.163659,
+  "goal": {
+    "id": "fixture-pos-101",
+    "item": "fixture-item-101",
+    "owner": "ISUS",
+    "scope": "fixture/pos",
+    "phase": "GOAL_EVALUATION",
+    "status": "COMPLETED",
+    "item_version": 1,
+    "paused": 0,
+    "target": "fixture/pos#101 · head-b"
+  },
+  "wait": null,
+  "evidence_count": 49,
+  "slots": [
+    {
+      "role": "leader",
+      "bot": "ISUS",
+      "task": "slice-101:leader",
+      "worktree": "fixture/checkout:leader",
+      "model": "Sol 6.2",
+      "acquired": 1795938388.163659,
+      "state": "settled",
+      "epoch": 3,
+      "context": "fresh-context:leader",
+      "dispatch": "slice-101:leader:3",
+      "last_switch": null,
+      "next_eligible": null,
+      "provider": "codex",
+      "effort": "high",
+      "effective": "fixture-sol-6.2",
+      "account": "Fixture account"
+    },
+    {
+      "role": "worker",
+      "bot": "ISUB",
+      "task": "slice-101:release",
+      "worktree": "fixture/checkout",
+      "model": "Muse Spark 1.3",
+      "acquired": 1795938388.163659,
+      "state": "settled",
+      "epoch": 1,
+      "context": "context:slice-101:release:1",
+      "dispatch": "slice-101:release:1",
+      "last_switch": "initial",
+      "next_eligible": null,
+      "provider": "muse",
+      "effort": "high",
+      "effective": "fixture-muse-spark-1.3",
+      "account": "Fixture account"
+    }
+  ],
+  "active_revision": 1,
+  "draft_revision": 1,
+  "active_order": {
+    "leader": {
+      "models": [
+        {
+          "alias": "Astra 6.2",
+          "enabled": true
+        },
+        {
+          "alias": "Sol 6.2",
+          "enabled": true
+        },
+        {
+          "alias": "Wonder 1.0",
+          "enabled": true
+        },
+        {
+          "alias": "Opus 5.5",
+          "enabled": true
+        }
+      ]
+    },
+    "worker": {
+      "models": [
+        {
+          "alias": "Terra 6.1",
+          "enabled": true
+        },
+        {
+          "alias": "Muse Spark 1.3",
+          "enabled": true
+        },
+        {
+          "alias": "Sonnet 5.5",
+          "enabled": true
+        }
+      ]
+    }
+  },
+  "providers": [
+    {
+      "name": "codex",
+      "models": [
+        {
+          "model": "fixture-terra-6.1",
+          "alias": "Terra 6.1",
+          "scope": "Specific model",
+          "status": "exhausted",
+          "observed": 1795938388.163659,
+          "expires": 1795938688.163659,
+          "reset": 1795945588.163659
+        },
+        {
+          "model": "fixture-astra-6.2",
+          "alias": "Astra 6.2",
+          "scope": "Specific model",
+          "status": "exhausted",
+          "observed": 1795938388.163659,
+          "expires": 1795938688.163659,
+          "reset": 1795945588.163659
+        },
+        {
+          "model": "fixture-sol-6.2",
+          "alias": "Sol 6.2",
+          "scope": "Specific model",
+          "status": "ready",
+          "observed": 1795938388.163659,
+          "expires": 1795938688.163659,
+          "reset": null
+        }
+      ],
+      "source": "Fixture observation",
+      "account": "Fixture account"
+    },
+    {
+      "name": "muse",
+      "models": [
+        {
+          "model": "fixture-muse-spark-1.3",
+          "alias": "Muse Spark 1.3",
+          "scope": "Specific model",
+          "status": "ready",
+          "observed": 1795938388.163659,
+          "expires": 1795938688.163659,
+          "reset": null
+        },
+        {
+          "model": "fixture-wonder-1.0",
+          "alias": "Wonder 1.0",
+          "scope": "Specific model",
+          "status": "ready",
+          "observed": 1795938388.163659,
+          "expires": 1795938688.163659,
+          "reset": null
+        }
+      ],
+      "source": "Fixture observation",
+      "account": "Fixture account"
+    },
+    {
+      "name": "claude",
+      "models": [
+        {
+          "model": "fixture-sonnet-5.5",
+          "alias": "Sonnet 5.5",
+          "scope": "Specific model",
+          "status": "ready",
+          "observed": 1795938388.163659,
+          "expires": 1795938688.163659,
+          "reset": null
+        },
+        {
+          "model": "fixture-opus-5.5",
+          "alias": "Opus 5.5",
+          "scope": "Specific model",
+          "status": "ready",
+          "observed": 1795938388.163659,
+          "expires": 1795938688.163659,
+          "reset": null
+        }
+      ],
+      "source": "Fixture observation",
+      "account": "Fixture account"
+    }
+  ],
+  "history": [
+    {
+      "seq": 49,
+      "ts": 1795938388.163659,
+      "event": "completed",
+      "target": "fixture-pos-101",
+      "detail": {},
+      "digest": "7761ce10b59cfa29ca63d5a7a4d2317c34d2187ee7fd4ef5767129664612a99b"
+    },
+    {
+      "seq": 48,
+      "ts": 1795938388.163659,
+      "event": "goal_evaluated",
+      "target": "fixture-pos-101",
+      "detail": {},
+      "digest": "19790da95e0b68a38f76956f1c41c622182fb3046b293808df760464230dc00e"
+    },
+    {
+      "seq": 47,
+      "ts": 1795938388.163659,
+      "event": "running_release_verified",
+      "target": "action:25d3bcd8d9129f0e7e6cfadce96926e5b99e04a4c2d03ea39526262194f1e60e",
+      "detail": {},
+      "digest": "551a55d3a10e1aa1b7c838e246d6b1e85b820535fefc3ad4e25db223b128baaf"
+    },
+    {
+      "seq": 46,
+      "ts": 1795938388.163659,
+      "event": "action_verified",
+      "target": "action:25d3bcd8d9129f0e7e6cfadce96926e5b99e04a4c2d03ea39526262194f1e60e",
+      "detail": {
+        "kind": "deploy"
+      },
+      "digest": "b8236a1b2eedb753f316556e5fcc075f2110e49c9a4d7c5331bcbd76eaaa8026"
+    },
+    {
+      "seq": 45,
+      "ts": 1795938388.163659,
+      "event": "action_unknown",
+      "target": "action:25d3bcd8d9129f0e7e6cfadce96926e5b99e04a4c2d03ea39526262194f1e60e",
+      "detail": {
+        "kind": "deploy"
+      },
+      "digest": "124dd3c3eeca6cd2b957f2eca90faf2b61a8da81406eb2cd304c80713cdb5696"
+    },
+    {
+      "seq": 44,
+      "ts": 1795938388.163659,
+      "event": "action_intent",
+      "target": "action:25d3bcd8d9129f0e7e6cfadce96926e5b99e04a4c2d03ea39526262194f1e60e",
+      "detail": {
+        "kind": "deploy"
+      },
+      "digest": "08eb956c1e62d0ae3f918c4a439c7f2538cba523f8835e301c65f175ed9b37b7"
+    },
+    {
+      "seq": 43,
+      "ts": 1795938388.163659,
+      "event": "fixture_approval",
+      "target": "action:25d3bcd8d9129f0e7e6cfadce96926e5b99e04a4c2d03ea39526262194f1e60e",
+      "detail": {},
+      "digest": "678fcc6f2010254a061e3b2b10193cca3c1adac5f0db88c8558cfedd48c16650"
+    },
+    {
+      "seq": 42,
+      "ts": 1795938388.163659,
+      "event": "action_prepared",
+      "target": "action:25d3bcd8d9129f0e7e6cfadce96926e5b99e04a4c2d03ea39526262194f1e60e",
+      "detail": {
+        "kind": "deploy"
+      },
+      "digest": "2283369523e59df655d55f74eaf52d3144dbb5cf4b71186696316dc769885476"
+    },
+    {
+      "seq": 41,
+      "ts": 1795938388.163659,
+      "event": "action_verified",
+      "target": "action:f5ed79e9d0a2244711ff9fad6af3b700a9b38952694e605a335be552982560a4",
+      "detail": {
+        "kind": "merge"
+      },
+      "digest": "238f9a515ee5a3b998f5397033f86245933c32a35ee3360a0b6da8cead971c68"
+    },
+    {
+      "seq": 40,
+      "ts": 1795938388.163659,
+      "event": "action_intent",
+      "target": "action:f5ed79e9d0a2244711ff9fad6af3b700a9b38952694e605a335be552982560a4",
+      "detail": {
+        "kind": "merge"
+      },
+      "digest": "6c6ed2e5193e7a089edebde3b05c74253a6c00d305a0a24f575fc7cc4c492cf8"
+    },
+    {
+      "seq": 39,
+      "ts": 1795938388.163659,
+      "event": "fixture_approval",
+      "target": "action:f5ed79e9d0a2244711ff9fad6af3b700a9b38952694e605a335be552982560a4",
+      "detail": {},
+      "digest": "5ef7795b673c8c16bc649201c3a8c6947001dd0042c25a1aadd12e6ff176e029"
+    },
+    {
+      "seq": 38,
+      "ts": 1795938388.163659,
+      "event": "action_prepared",
+      "target": "action:f5ed79e9d0a2244711ff9fad6af3b700a9b38952694e605a335be552982560a4",
+      "detail": {
+        "kind": "merge"
+      },
+      "digest": "3b8c2de3bd89d184f097a0778653edaa022ee0145846e36b538215a498079da0"
+    },
+    {
+      "seq": 37,
+      "ts": 1795938388.163659,
+      "event": "review_matched",
+      "target": "fixture/pos#101",
+      "detail": {
+        "head": "head-b",
+        "base": "base"
+      },
+      "digest": "5145ce10898ecc5f969e6d599aba6a3cac8ea4bf606494e72f9db415f12daf07"
+    },
+    {
+      "seq": 36,
+      "ts": 1795938388.163659,
+      "event": "pr_target_changed",
+      "target": "fixture/pos#101",
+      "detail": {
+        "head": "head-b",
+        "base": "base"
+      },
+      "digest": "d5445979930317f7309a7fb2c19df6b175dc9baa07687255e58f14844ae25884"
+    },
+    {
+      "seq": 35,
+      "ts": 1795938388.163659,
+      "event": "fixture_approval",
+      "target": "action:f699e7c6a9e14f644c986661395e44e0c466f349803b05a1ebea06d10b81baf3",
+      "detail": {},
+      "digest": "9b2b7c515179b409d95266588f773e2caa1c431e7f8f4304bd45ec3aa5e84a77"
+    },
+    {
+      "seq": 34,
+      "ts": 1795938388.163659,
+      "event": "action_prepared",
+      "target": "action:f699e7c6a9e14f644c986661395e44e0c466f349803b05a1ebea06d10b81baf3",
+      "detail": {
+        "kind": "merge"
+      },
+      "digest": "d6f6f3a7c311ab492bdffa0547a4839a24a9a111268e76f4335ec2c9b64ff678"
+    },
+    {
+      "seq": 33,
+      "ts": 1795938388.163659,
+      "event": "launch_claimed",
+      "target": "slice-101:release:1",
+      "detail": {
+        "model": "Muse Spark 1.3"
+      },
+      "digest": "f998e995e5b853a0ef3affb01100895a730671d0ce4301238785fd2cc191ff8e"
+    },
+    {
+      "seq": 32,
+      "ts": 1795938388.163659,
+      "event": "launch_intent",
+      "target": "slice-101:release:1",
+      "detail": {
+        "role": "worker",
+        "bot": "ISUB",
+        "model": "Muse Spark 1.3",
+        "reason": "initial",
+        "task": "slice-101:release",
+        "host": "fixture-host"
+      },
+      "digest": "94df4664f04a41a87786698504350991dfc9a89f6f3fdf1df198ca6bdb0f7dae"
+    },
+    {
+      "seq": 31,
+      "ts": 1795938388.163659,
+      "event": "release_slot_assigned",
+      "target": "slice-101:release",
+      "detail": {
+        "bot": "ISUB"
+      },
+      "digest": "6d6291eeff66ff49fb29b6824c250697c80437c09845dc5f8dec21716cf6ba70"
+    },
+    {
+      "seq": 30,
+      "ts": 1795938388.163659,
+      "event": "fence_verified",
+      "target": "slice-101:worker:3",
+      "detail": {},
+      "digest": "6cd7d1219862a110bac4d0ab77cca934634f975d699fac95056277c642c02925"
+    },
+    {
+      "seq": 29,
+      "ts": 1795938388.163659,
+      "event": "review_matched",
+      "target": "fixture/pos#101",
+      "detail": {
+        "head": "head-a",
+        "base": "base"
+      },
+      "digest": "8ac14aa24fb65dbdffd04fa7dd2bdf89213e0bb676665c55e798f8b9c45c57e4"
+    },
+    {
+      "seq": 28,
+      "ts": 1795938388.163659,
+      "event": "wake_accepted",
+      "target": "fixture/pos#101@head-a",
+      "detail": {},
+      "digest": "96b6c682a727f4710ecffaf1404dac6aeb6074994ee0d990adce8152da5ac6f0"
+    },
+    {
+      "seq": 27,
+      "ts": 1795938388.163659,
+      "event": "wait_started",
+      "target": "fixture/pos#101@head-a",
+      "detail": {
+        "kind": "ci"
+      },
+      "digest": "0717a3305a021f2400df55e19f1a96eb2acf6aabfdeec6985f08a30d27c7a94a"
+    },
+    {
+      "seq": 26,
+      "ts": 1795938388.163659,
+      "event": "pr_linked",
+      "target": "fixture/pos#101",
+      "detail": {
+        "head": "head-a",
+        "base": "base"
+      },
+      "digest": "b4c579bb16de59d14642adbac02261e5946642fcbc56121c579f80d40f8f05e1"
+    },
+    {
+      "seq": 25,
+      "ts": 1795938388.163659,
+      "event": "implementation_verified",
+      "target": "fixture-pos-101",
+      "detail": {},
+      "digest": "eceacf51fd4fc9a399d1d20af90cbabd7e36611220c85d345a3f513c469cfd55"
+    },
+    {
+      "seq": 24,
+      "ts": 1795938388.163659,
+      "event": "continuation_claimed",
+      "target": "slice-101:worker:2:continue",
+      "detail": {
+        "dispatch": "slice-101:worker:3"
+      },
+      "digest": "fd2baec5f78f6ea9d582cc4035e8f7960e1877e7e3aefcb34ae7852496ccb287"
+    },
+    {
+      "seq": 23,
+      "ts": 1795938388.163659,
+      "event": "fence_verified",
+      "target": "slice-101:worker:2",
+      "detail": {},
+      "digest": "71357ddb23ef0132f7cbde41dd87e4c8c4da63518267af8f87002f54e47000fb"
+    },
+    {
+      "seq": 22,
+      "ts": 1795938388.163659,
+      "event": "continuation_held",
+      "target": "slice-101:worker:2",
+      "detail": {
+        "reason": "context",
+        "checkpoint": "slice-101:worker:2:checkpoint:1"
+      },
+      "digest": "7cfebb96b06d5dcb74ef19605c3da68dbe0fe43253b6d7be9da060af1af0e301"
+    },
+    {
+      "seq": 21,
+      "ts": 1795938388.163659,
+      "event": "continuation_claimed",
+      "target": "slice-101:leader:2:continue",
+      "detail": {
+        "dispatch": "slice-101:leader:3"
+      },
+      "digest": "f4e68a774fbd9b8db74f2b041019ef5a6adbd8d35af20fa2f49931039cdd918f"
+    },
+    {
+      "seq": 20,
+      "ts": 1795938388.163659,
+      "event": "fence_verified",
+      "target": "slice-101:leader:2",
+      "detail": {},
+      "digest": "777d38eb42c56d60d247d12d3c25bd6fc6a7976604141669e2db034324569751"
+    },
+    {
+      "seq": 19,
+      "ts": 1795938388.163659,
+      "event": "continuation_held",
+      "target": "slice-101:leader:2",
+      "detail": {
+        "reason": "early",
+        "checkpoint": "slice-101:leader:2:checkpoint:1"
+      },
+      "digest": "da44194b2173e5bf8c4b1a575db3cb1c379a389add9f0a44dc924b9cfd581cc3"
+    },
+    {
+      "seq": 18,
+      "ts": 1795938388.163659,
+      "event": "launch_claimed",
+      "target": "slice-101:worker:2",
+      "detail": {
+        "model": "Muse Spark 1.3"
+      },
+      "digest": "f0cefdb42c3448a8b95854ae1ec68078f81a6fab2c14e7bf7a9d93cecb1c8831"
+    },
+    {
+      "seq": 17,
+      "ts": 1795938388.163659,
+      "event": "continuation_claimed",
+      "target": "slice-101:worker:1:continue",
+      "detail": {
+        "dispatch": "slice-101:worker:2"
+      },
+      "digest": "4080f7df5475c21234f6b817376f150a5d73d842eebcee92c497084aeda7c94e"
+    },
+    {
+      "seq": 16,
+      "ts": 1795938388.163659,
+      "event": "launch_intent",
+      "target": "slice-101:worker:2",
+      "detail": {
+        "role": "worker",
+        "bot": "ID",
+        "model": "Muse Spark 1.3",
+        "previous": "Terra 6.1",
+        "reason": "quota",
+        "task": "slice-101:worker",
+        "host": "fixture-host"
+      },
+      "digest": "fb3bb9e22b688acdc09b913382021b04989437eff74b9d7ff5868412feaa56c3"
+    },
+    {
+      "seq": 15,
+      "ts": 1795938388.163659,
+      "event": "fence_verified",
+      "target": "slice-101:worker:1",
+      "detail": {},
+      "digest": "03bd5ff4bdb1939bee1beb84c788cf827f144c5db0d410ba2e589c15fa96a270"
+    },
+    {
+      "seq": 14,
+      "ts": 1795938388.163659,
+      "event": "continuation_held",
+      "target": "slice-101:worker:1",
+      "detail": {
+        "reason": "quota",
+        "checkpoint": "slice-101:worker:1:checkpoint:1"
+      },
+      "digest": "d274d6dcbdd84e91168f0f0a465131e056345309d3d95a4d2b67d4831ebc5d1e"
+    },
+    {
+      "seq": 13,
+      "ts": 1795938388.163659,
+      "event": "launch_claimed",
+      "target": "slice-101:leader:2",
+      "detail": {
+        "model": "Sol 6.2"
+      },
+      "digest": "8c504d5bb54412cfff81469f1e6164b398e34878a48bf47a1612c2e6af249db9"
+    },
+    {
+      "seq": 12,
+      "ts": 1795938388.163659,
+      "event": "continuation_claimed",
+      "target": "slice-101:leader:1:continue",
+      "detail": {
+        "dispatch": "slice-101:leader:2"
+      },
+      "digest": "b561849e3b6db4bb3ab937f2f55caaaa75fc19dfe2fb7c9c5bc048ac379ddcc9"
+    },
+    {
+      "seq": 11,
+      "ts": 1795938388.163659,
+      "event": "launch_intent",
+      "target": "slice-101:leader:2",
+      "detail": {
+        "role": "leader",
+        "bot": "ISUS",
+        "model": "Sol 6.2",
+        "previous": "Astra 6.2",
+        "reason": "quota",
+        "task": "slice-101:leader",
+        "host": "fixture-host"
+      },
+      "digest": "9dea214d8cbff785e86981c323826be9a3cc9f6d004d77a4bbd81b2f6d98e084"
+    },
+    {
+      "seq": 10,
+      "ts": 1795938388.163659,
+      "event": "fence_verified",
+      "target": "slice-101:leader:1",
+      "detail": {},
+      "digest": "fa18aff7425b7e6937bd37e9bb601a382c4325583f731e81823086f4525829d7"
+    },
+    {
+      "seq": 9,
+      "ts": 1795938388.163659,
+      "event": "continuation_held",
+      "target": "slice-101:leader:1",
+      "detail": {
+        "reason": "quota",
+        "checkpoint": "slice-101:leader:1:checkpoint:2"
+      },
+      "digest": "cf820060e06620d5a6a32fd1e4b09e41d43de2243388b01ee68b4d797a1f080b"
+    },
+    {
+      "seq": 8,
+      "ts": 1795938388.163659,
+      "event": "owner_wait_cleared",
+      "target": "Approve checkout scope",
+      "detail": {},
+      "digest": "1f31aeaee16369ce44a458b718c61743864ee63f018b363fcd719bf4c9e74024"
+    },
+    {
+      "seq": 7,
+      "ts": 1795938388.163659,
+      "event": "wait_started",
+      "target": "Approve checkout scope",
+      "detail": {
+        "kind": "owner"
+      },
+      "digest": "0528861fc8d44cfdcd61e3bf5105cb77566e9a8f89a1eda2fbc54b7ee9e16734"
+    },
+    {
+      "seq": 6,
+      "ts": 1795938388.163659,
+      "event": "launch_claimed",
+      "target": "slice-101:worker:1",
+      "detail": {
+        "model": "Terra 6.1"
+      },
+      "digest": "57274bbbca8b9e4383eb943243f9e5bd2c0ff2ed90a97cb40a7171478712623a"
+    },
+    {
+      "seq": 5,
+      "ts": 1795938388.163659,
+      "event": "launch_intent",
+      "target": "slice-101:worker:1",
+      "detail": {
+        "role": "worker",
+        "bot": "ID",
+        "model": "Terra 6.1",
+        "reason": "initial",
+        "task": "slice-101:worker",
+        "host": "fixture-host"
+      },
+      "digest": "2217afdb34147f7a18db47ea5182dfe54ea1e69da293adee7917f94898a4b8c4"
+    },
+    {
+      "seq": 4,
+      "ts": 1795938388.163659,
+      "event": "launch_claimed",
+      "target": "slice-101:leader:1",
+      "detail": {
+        "model": "Astra 6.2"
+      },
+      "digest": "8b526270753aa8acf456f7379e56715037a07586d1391ee31f5b829343aa361b"
+    },
+    {
+      "seq": 3,
+      "ts": 1795938388.163659,
+      "event": "launch_intent",
+      "target": "slice-101:leader:1",
+      "detail": {
+        "role": "leader",
+        "bot": "ISUS",
+        "model": "Astra 6.2",
+        "reason": "initial",
+        "task": "slice-101:leader",
+        "host": "fixture-host"
+      },
+      "digest": "8765086ca2724f453fd04f76cd723629b9656a708d6d68c0352af9d2403a08c7"
+    },
+    {
+      "seq": 2,
+      "ts": 1795938388.163659,
+      "event": "slice_prepared",
+      "target": "slice-101",
+      "detail": {},
+      "digest": "0f0e42330f66825ecdf9046ec128916c0eef806d1184932662857805cb907b40"
+    },
+    {
+      "seq": 1,
+      "ts": 1795938388.163659,
+      "event": "goal_admitted",
+      "target": "fixture-pos-101",
+      "detail": {},
+      "digest": "2f21960d7932767024001f5446c79471f496de4e0ade6764a4ae8fcd107ca683"
+    }
+  ],
+  "pending_actions": [],
+  "held_contexts": [],
+  "poll": null
+}

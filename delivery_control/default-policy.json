@@ -1,0 +1,138 @@
+{
+  "schema_version": 1,
+  "description": "Proposed inert draft; NOT an Orca config file. Provider hints are unverified.",
+  "revision": 1,
+  "mode": "dry_run",
+  "live_activation_approved": false,
+  "routing": {
+    "strategy": "strict_priority",
+    "fallback_enabled": true,
+    "parallel_fallback": false,
+    "standby_mode": "inactive",
+    "unknown_availability": "hold_and_refresh",
+    "failback": "next_safe_boundary",
+    "temporary_rate_limit": "wait",
+    "auth_failure": "owner_decision",
+    "all_unavailable": "checkpoint_and_wait",
+    "auto_account_switch": false,
+    "auto_spend_credits": false,
+    "api_billing_fallback": false,
+    "allow_unlisted_models": false
+  },
+  "roles": {
+    "leader": {
+      "max_active_per_goal": 1,
+      "models": [
+        {
+          "rank": 1,
+          "alias": "Astra 6.2",
+          "provider_hint": "codex",
+          "effort": "high",
+          "enabled": true,
+          "mapping_verified": false,
+          "provider_model_id": null,
+          "account_ref": null,
+          "host_ref": null,
+          "quota_bucket_ids": []
+        },
+        {
+          "rank": 2,
+          "alias": "Sol 6.2",
+          "provider_hint": "codex",
+          "effort": "high",
+          "enabled": true,
+          "mapping_verified": false,
+          "provider_model_id": null,
+          "account_ref": null,
+          "host_ref": null,
+          "quota_bucket_ids": []
+        },
+        {
+          "rank": 3,
+          "alias": "Wonder 1.0",
+          "provider_hint": "muse",
+          "effort": "high",
+          "enabled": true,
+          "mapping_verified": false,
+          "provider_model_id": null,
+          "account_ref": null,
+          "host_ref": null,
+          "quota_bucket_ids": []
+        },
+        {
+          "rank": 4,
+          "alias": "Opus 5.5",
+          "provider_hint": "claude",
+          "effort": "high",
+          "enabled": true,
+          "mapping_verified": false,
+          "provider_model_id": null,
+          "account_ref": null,
+          "host_ref": null,
+          "quota_bucket_ids": []
+        }
+      ]
+    },
+    "worker": {
+      "max_active_per_goal": 1,
+      "models": [
+        {
+          "rank": 1,
+          "alias": "Terra 6.1",
+          "provider_hint": "codex",
+          "effort": "high",
+          "enabled": true,
+          "mapping_verified": false,
+          "provider_model_id": null,
+          "account_ref": null,
+          "host_ref": null,
+          "quota_bucket_ids": []
+        },
+        {
+          "rank": 2,
+          "alias": "Muse Spark 1.3",
+          "provider_hint": "muse",
+          "effort": "high",
+          "enabled": true,
+          "mapping_verified": false,
+          "provider_model_id": null,
+          "account_ref": null,
+          "host_ref": null,
+          "quota_bucket_ids": []
+        },
+        {
+          "rank": 3,
+          "alias": "Sonnet 5.5",
+          "provider_hint": "claude",
+          "effort": "high",
+          "enabled": true,
+          "mapping_verified": false,
+          "provider_model_id": null,
+          "account_ref": null,
+          "host_ref": null,
+          "quota_bucket_ids": []
+        }
+      ]
+    }
+  },
+  "context": {
+    "max_age_seconds": 14400,
+    "automatic_clear": false,
+    "continuation_storage": "external_durable",
+    "require_checkpoint": true
+  },
+  "polling": {
+    "local_seconds": 15,
+    "external_seconds": 60,
+    "provider_seconds": 60,
+    "max_backoff_seconds": 900,
+    "continuous_enabled": false,
+    "native_wakes_enabled": false
+  },
+  "safety": {
+    "external_mutations": "manual_exact_owner_approval",
+    "require_verified_launch_receipt": true,
+    "reconcile_unknown_actions": true,
+    "require_fencing": true
+  }
+}

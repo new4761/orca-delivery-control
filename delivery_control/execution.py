@@ -1,0 +1,480 @@
+"""Fixture goal, policy, dispatch and recovery transitions."""
+import json
+
+from .fakes import FixtureAdapters
+from .policy import bind_fixture, canonical, digest, route, valid_observation, validate
+from .store import Hold, Store
+
+TERMINAL = ("CANCELLED", "COMPLETED")
+OPEN = ("pending", "unknown", "live", "fence_pending", "suspended")
+JSON_FIELDS = ("done_means", "pr", "verification", "implementation", "body",
+               "binding", "receipt", "arguments", "evidence", "proof", "detail")
+
+
+def decoded(row):
+    if row is not None:
+        for key in JSON_FIELDS:
+            if row.get(key) is not None:
+                row[key] = json.loads(row[key])
+    return row
+
+
+def need(condition, reason):
+    if not condition:
+        raise Hold(reason)
+
+
+def nonblank(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+class Execution:
+    def __init__(self, directory, adapters, clock):
+        if type(adapters) is not FixtureAdapters:
+            raise Hold("Only the in-memory fixture adapters are available")
+        self.store = Store(directory)
+        self.db = self.store.db
+        self.fx = adapters
+        self.clock = clock
+        self.runtime_clocks = {}
+        try:
+            with self.store.transaction():
+                self.db.execute("UPDATE dispatch SET state='unknown' WHERE state='pending'")
+                self.db.execute("UPDATE action SET state='unknown' WHERE state='dispatching'")
+        except BaseException:
+            self.store.close()
+            raise
+
+    def close(self):
+        self.store.close()
+
+    def require_owner(self, owner):
+        need(owner is self.fx.owner, "Fixture owner decision required")
+
+    def goal(self, *, active=False):
+        goal = decoded(self.store.one("SELECT * FROM goal"))
+        if active:
+            need(goal and goal["status"] not in TERMINAL, "No active fixture goal")
+        return goal
+
+    def audit(self, event, target, **details):
+        timestamp = self.clock()
+        payload = dict(event=event, target=target, ts=timestamp, detail=details)
+        self.db.execute("INSERT INTO history(ts,event,target,detail,digest) VALUES(?,?,?,?,?)",
+                        (timestamp, event, target, canonical(details), digest(payload)))
+
+    def admit(self, owner, goal_id, item, scope, done_means, *, inventory_complete=True):
+        self.require_owner(owner)
+        need(inventory_complete, "Fixture inventory has unresolved reservations")
+        need(all(nonblank(v) for v in (goal_id, item, scope)) and isinstance(done_means, list)
+             and bool(done_means) and all(nonblank(v) for v in done_means) and len(set(done_means)) == len(done_means),
+             "Goal needs an item, scope and distinct measurable done-means")
+        with self.store.transaction():
+            need(self.goal() is None, "This ledger accepts one fixture goal")
+            self.db.execute("INSERT INTO goal(id,singleton,item,owner,scope,done_means,phase,status,item_version)"
+                            " VALUES(?,1,?,'ISUS',?,?, 'GOAL_ACCEPTED','WORKING',?)",
+                            (goal_id, item, scope, canonical(done_means), self.fx.item_version))
+            self.audit("goal_admitted", goal_id)
+
+    def prepare_slice(self, owner, slice_id, issue, worker, worktree, branch, environment):
+        self.require_owner(owner)
+        need(all(nonblank(v) for v in (slice_id, issue, worker, worktree, branch, environment)),
+             "Slice needs issue linkage, worker and reserved resources")
+        need(worker not in {"ISUS", "ISUB", "ITU", "IJU"}, "Worker must be separately assigned")
+        with self.store.transaction():
+            goal = self.goal(active=True)
+            need(goal["phase"] == "GOAL_ACCEPTED", "One authorized slice per fixture goal")
+            self.db.execute("UPDATE goal SET slice=?,phase='IMPLEMENTATION'", (slice_id,))
+            tasks = [(slice_id + ":" + role, goal["id"], slice_id, role, who, tree, ref, environment)
+                     for role, who, tree, ref in (("leader", "ISUS", worktree + ":leader", branch + ":leader"),
+                                                  ("worker", worker, worktree, branch))]
+            self.db.executemany("INSERT INTO task(id,goal_id,slice,role,assignee,worktree,branch,environment)"
+                                " VALUES(?,?,?,?,?,?,?,?)", tasks)
+            for task in tasks:
+                for kind, value in (("worktree", task[5]), ("branch", task[6]), ("task", task[0])):
+                    self.db.execute("INSERT INTO reservation VALUES(?,?,?)", (kind+":"+value, goal["id"], task[0]))
+            for kind, value in (("issue", issue), ("repo", goal["scope"]), ("environment", environment)):
+                self.db.execute("INSERT INTO reservation VALUES(?,?,NULL)", (kind+":"+value, goal["id"]))
+            self.audit("slice_prepared", slice_id, issue=issue)
+
+    def pointer(self, name):
+        row = self.store.one("SELECT value FROM pointer WHERE name=?", name)
+        return row["value"] if row else None
+
+    def point(self, name, revision):
+        self.db.execute("INSERT INTO pointer VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
+                        (name, revision))
+
+    def policy(self, revision=None):
+        return decoded(self.store.one("SELECT * FROM policy WHERE revision=?",
+                                     self.pointer("active") if revision is None else revision))
+
+    def install_policy(self, fixture):
+        # Initialization only. Synthetic bindings are generated here, never trusted from JSON.
+        policy = bind_fixture(fixture)
+        policy["revision"] = 1
+        with self.store.transaction():
+            need(self.pointer("active") is None and self.goal() is None, "Fixture policy was already initialized")
+            self.db.execute("INSERT INTO policy VALUES(1,?,?,?)",
+                            (canonical(policy), digest(policy), self.clock()))
+            self.point("active", 1)
+            self.point("draft", 1)
+
+    def save_draft(self, candidate, expected_revision):
+        validate(candidate)
+        with self.store.transaction():
+            revision = self.pointer("draft")
+            need(type(expected_revision) is int and revision == expected_revision, "Draft revision conflict")
+            saved = dict(candidate, revision=revision + 1)
+            self.db.execute("INSERT INTO policy VALUES(?,?,?,NULL)",
+                            (saved["revision"], canonical(saved), digest(saved)))
+            self.point("draft", saved["revision"])
+            self.audit("draft_saved", str(saved["revision"]))
+            return self.policy(saved["revision"])
+
+    def activate_fixture(self, owner, revision, draft_hash, expected_active):
+        self.require_owner(owner)
+        with self.store.transaction():
+            need(self.pointer("active") == expected_active and self.pointer("draft") == revision
+                 and revision != expected_active, "Policy revision conflict")
+            record = self.policy(revision)
+            need(record["hash"] == draft_hash, "Draft hash changed")
+            try:
+                validate(record["body"], require_mappings=True)
+            except ValueError as exc:
+                raise Hold(str(exc)) from exc
+            need(bind_fixture(record["body"]) == record["body"],
+                 "Only canonical fixture bindings can be activated")
+            self.db.execute("UPDATE policy SET approved_at=? WHERE revision=?", (self.clock(), revision))
+            self.point("active", revision)
+            self.audit("fixture_policy_activated", str(revision), approved_draft=draft_hash)
+            return self.policy(revision)
+
+    def pause(self, owner, paused):
+        self.require_owner(owner)
+        with self.store.transaction():
+            goal = self.goal(active=True)
+            if not paused:
+                need(not self.store.one("SELECT id FROM action WHERE state IN ('unknown','dispatching')"),
+                     "Reconcile uncertain actions before resuming")
+            self.db.execute("UPDATE goal SET paused=?", (bool(paused),))
+            self.audit("paused" if paused else "resumed", goal["id"])
+
+    def task(self, task_id):
+        return self.store.one("SELECT * FROM task WHERE id=?", task_id)
+
+    def dispatch(self, dispatch_id):
+        return decoded(self.store.one("SELECT * FROM dispatch WHERE id=?", dispatch_id))
+
+    def last_dispatch(self, task_id):
+        return decoded(self.store.one("SELECT * FROM dispatch WHERE task_id=? ORDER BY epoch DESC LIMIT 1", task_id))
+
+    def gate_wait(self):
+        return self.store.one("SELECT * FROM wait WHERE active=1 AND kind <> 'quota' ORDER BY rowid DESC LIMIT 1")
+
+    def add_wait(self, goal, kind, target, reason, due=None, deadline=None):
+        existing = self.store.one("SELECT id FROM wait WHERE active=1 AND kind=? AND target=?", kind, target)
+        if existing:
+            self.db.execute("UPDATE wait SET reason=?,next_due=?,deadline=?,item_version=? WHERE id=?",
+                            (reason, due, deadline, goal["item_version"], existing["id"]))
+        else:
+            seed = self.store.one("SELECT COUNT(*) AS n FROM wait")["n"]
+            self.db.execute("INSERT INTO wait VALUES(?,?,?,?,?,?,1,?,?)",
+                            (f"wait:{seed+1}", goal["id"], kind, target, reason, due, goal["item_version"], deadline))
+
+    def wait(self, kind, target, *, reason=None, due=None, deadline=None):
+        need(kind in ("owner", "ci", "release") and nonblank(target), "Invalid external wait")
+        with self.store.transaction():
+            goal = self.goal(active=True)
+            need(self.gate_wait() is None, "A delivery gate is already waiting")
+            self.add_wait(goal, kind, target, reason or target, due, deadline)
+            self.db.execute("UPDATE goal SET status=?", ("NEEDS_OWNER" if kind == "owner" else "WAITING_EXTERNAL",))
+            self.audit("wait_started", target, kind=kind)
+
+    def release_wait(self, wait):
+        self.db.execute("UPDATE wait SET active=0 WHERE id=?", (wait["id"],))
+        self.db.execute("UPDATE goal SET status='WORKING'")
+        self.db.execute("UPDATE dispatch SET state='live' WHERE state='suspended'")
+
+    def clear_owner_wait(self, owner, target):
+        self.require_owner(owner)
+        with self.store.transaction():
+            self.goal(active=True)
+            pending = self.gate_wait()
+            need(pending and pending["kind"] == "owner" and pending["target"] == target, "Owner wait changed")
+            self.release_wait(pending)
+            self.audit("owner_wait_cleared", target)
+
+    def wake(self, event_id, target, condition_met):
+        with self.store.transaction():
+            goal = self.goal()
+            if not goal or goal["status"] in TERMINAL or self.store.one("SELECT id FROM wake WHERE id=?", event_id):
+                return False
+            pending = self.gate_wait()
+            accepted = bool(pending and pending["kind"] != "owner" and pending["target"] == target
+                            and pending["item_version"] == goal["item_version"] and condition_met is True)
+            self.db.execute("INSERT INTO wake VALUES(?,?,?,?)", (event_id, target, accepted, self.clock()))
+            if accepted:
+                self.release_wait(pending)
+            self.audit("wake_accepted" if accepted else "wake_ignored", target)
+            return accepted
+
+    def record_inbox(self, task_id, event_id, body):
+        with self.store.transaction():
+            return self.db.execute("INSERT INTO inbox(task_id,event_id,body) VALUES(?,?,?)"
+                                   " ON CONFLICT(event_id) DO NOTHING", (task_id, event_id, canonical(body))).rowcount == 1
+
+    def adopt(self, task_id):
+        tasks = self.store.rows("SELECT id FROM task WHERE active=1 AND role='worker' ORDER BY id")
+        messages = self.store.rows("SELECT event_id FROM inbox WHERE task_id=? ORDER BY seq", task_id)
+        return self.fx.adopt([row["id"] for row in tasks], [row["event_id"] for row in messages])
+
+    def live_leader(self):
+        record = self.store.one("SELECT d.* FROM dispatch d JOIN task t ON t.id=d.task_id"
+                                " WHERE t.role='leader' AND t.active=1 AND d.state='live'")
+        return record if record and not self.clock_due(record, self.clock()) else None
+
+    def runnable(self, goal, task, last):
+        return (goal and goal["status"] == "WORKING" and not goal["paused"] and task and task["active"]
+                and not self.gate_wait() and not self.store.one(
+                    "SELECT id FROM action WHERE state IN ('unknown','dispatching')")
+                and (not last or last["state"] not in OPEN)
+                and (task["role"] == "leader" or self.live_leader()))
+
+    def store_observations(self, observations):
+        for item in observations:
+            if valid_observation(item, self.clock()):
+                self.db.execute("INSERT INTO observation VALUES(?,?,?,?) ON CONFLICT(id) DO NOTHING",
+                                (digest(item), canonical(item), item["observed"], item["expires"]))
+
+    def launch(self, task_id):
+        no_work = dict(status="NO_WORK", selected=None)
+        with self.store.transaction():
+            goal, task, last = self.goal(), self.task(task_id), self.last_dispatch(task_id)
+            if not self.runnable(goal, task, last):
+                return no_work
+            quota_wait = self.store.one(
+                "SELECT * FROM wait WHERE kind='quota' AND target=? AND active=1", task_id)
+            if quota_wait and quota_wait["next_due"] is not None and self.clock() < quota_wait["next_due"]:
+                return dict(status=quota_wait["reason"], selected=None, next_due=quota_wait["next_due"])
+            continuation = self.continuation_for(last["id"]) if last else None
+            if last and (not continuation or continuation["state"] != "held"):
+                return no_work
+            if continuation and continuation["cause"] in ("context", "deadline", "early"):
+                self.audit("manual_clear_required", task_id)
+                return dict(status="HELD", selected=None, reason="verified_manual_clear_required")
+            if task["role"] == "leader" and last and not self.adopt(task_id):
+                self.audit("inbox_adoption_held", task_id)
+                return no_work
+            current = self.policy()
+            need(current, "Fixture policy is missing")
+            observation = self.fx.read_observations()
+            decision = route(current["body"], task["role"], observation, self.clock())
+            self.store_observations(observation)
+            if decision["status"] != "SELECTED":
+                self.add_wait(goal, "quota", task_id, decision["status"], decision["next_due"])
+                self.audit("route_held", task_id, trace=decision["trace"], next_due=decision["next_due"])
+                return decision
+            self.db.execute("UPDATE wait SET active=0 WHERE active=1 AND kind='quota' AND target=?", (task_id,))
+            binding = next(row for row in current["body"]["roles"][task["role"]]["models"]
+                           if row["alias"] == decision["selected"])
+            intent = self.insert_dispatch(task, binding, current["revision"], 1 if not last else last["epoch"]+1)
+            self.audit("launch_intent", intent["id"], role=task["role"], bot=task["assignee"],
+                       model=intent["model"], previous=last["model"] if last else None, trace=decision["trace"],
+                       task=task_id, host=binding["host_ref"], reason=continuation["cause"] if continuation else "initial")
+        try:
+            receipt = self.fx.start(intent, binding)
+        except TimeoutError:
+            receipt = None
+        return self.settle_launch(intent["id"], receipt)
+
+    def insert_dispatch(self, task, binding, revision, epoch):
+        key = f"{task['id']}:{epoch}"
+        self.db.execute("INSERT INTO dispatch(id,task_id,epoch,model,binding,policy_revision,worktree,state)"
+                        " VALUES(?,?,?,?,?,?,?,'pending')",
+                        (key, task["id"], epoch, binding["alias"], canonical(binding), revision, task["worktree"]))
+        return self.dispatch(key)
+
+    def settle_launch(self, dispatch_id, receipt):
+        with self.store.transaction():
+            record = self.dispatch(dispatch_id)
+            need(record and record["state"] in ("pending", "unknown"), "Launch no longer pending")
+            previous = self.store.one("SELECT id FROM dispatch WHERE task_id=? AND epoch=?",
+                                      record["task_id"], record["epoch"]-1)
+            continuation = self.continuation_for(previous["id"]) if previous else None
+            goal = self.goal()
+            binding = record["binding"]
+            expected = dict(dispatch=dispatch_id, task=record["task_id"], epoch=record["epoch"],
+                            model=binding["provider_model_id"], provider=binding["provider_hint"],
+                            effort=binding["effort"], account=binding["account_ref"], host=binding["host_ref"],
+                            worktree=record["worktree"])
+            context = receipt.get("context") if isinstance(receipt, dict) else None
+            verified = (goal and goal["status"] not in TERMINAL and not goal["paused"] and not self.gate_wait()
+                        and not self.store.one("SELECT id FROM action WHERE state IN ('unknown','dispatching')")
+                        and receipt and all(receipt.get(k) == v for k, v in expected.items()) and nonblank(context)
+                        and not self.store.one("SELECT id FROM dispatch WHERE context=?", context)
+                        and (not previous or continuation and continuation["state"] == "held"))
+            if verified:
+                self.own(record, context, receipt, "live")
+                if continuation:
+                    self.consume(continuation, dispatch_id, receipt)
+            else:
+                self.db.execute("UPDATE dispatch SET state='unknown' WHERE id=?", (dispatch_id,))
+            self.audit("launch_claimed" if verified else "launch_held", dispatch_id, model=record["model"])
+            return self.dispatch(dispatch_id)
+
+    def own(self, record, context, receipt, state):
+        now = self.clock()
+        self.runtime_clocks[record["id"]] = (now, getattr(self.clock, "elapsed", None))
+        self.db.execute("UPDATE dispatch SET context=?,acquired=?,clock_basis=?,state=?,receipt=? WHERE id=?",
+                        (context, now, now, state, canonical(receipt), record["id"]))
+        self.save_checkpoint(record["id"], {}, self.goal(active=True))
+
+    def reconcile_launch(self, dispatch_id):
+        return self.settle_launch(dispatch_id, self.fx.read_start(dispatch_id))
+
+    def save_checkpoint(self, dispatch_id, evidence, goal):
+        cursor = self.store.one("SELECT COALESCE(MAX(seq),0) AS last FROM inbox")["last"]
+        count = self.store.one("SELECT COUNT(*) AS n FROM checkpoint WHERE dispatch_id=?", dispatch_id)["n"]
+        key = f"{dispatch_id}:checkpoint:{count+1}"
+        self.db.execute("INSERT INTO checkpoint VALUES(?,?,?,?,?,?,?)",
+                        (key, dispatch_id, self.clock(), goal["phase"], canonical(evidence),
+                         goal["item_version"], cursor))
+        return key
+
+    def checkpoint(self, dispatch_id, evidence):
+        with self.store.transaction():
+            goal = self.goal(active=True)
+            record = self.dispatch(dispatch_id)
+            need(record and record["state"] == "live", "Current execution required for checkpoint")
+            self.db.execute("UPDATE dispatch SET clock_basis=max(clock_basis,?) WHERE id=?",
+                            (self.clock(), dispatch_id))
+            return self.save_checkpoint(dispatch_id, evidence, goal)
+
+    def continuation(self, continuation_id):
+        return decoded(self.store.one("SELECT c.*,k.evidence,k.phase,k.item_version,k.inbox_cursor"
+                                      " FROM continuation c JOIN checkpoint k ON k.id=c.checkpoint_id WHERE c.id=?",
+                                      continuation_id))
+
+    def continuation_for(self, dispatch_id):
+        return self.store.one("SELECT * FROM continuation WHERE dispatch_id=?", dispatch_id)
+
+    def hold_context(self, dispatch_id, cause):
+        need(cause in ("quota", "context", "deadline", "early", "abrupt", "safe-boundary"), "Invalid hold cause")
+        with self.store.transaction():
+            goal = self.goal(active=True)
+            previous = self.continuation_for(dispatch_id)
+            if previous:
+                return previous["id"]
+            record = self.dispatch(dispatch_id)
+            need(record and record["state"] in ("live", "unknown", "suspended"), "No context to hold")
+            last = self.store.one("SELECT id FROM checkpoint WHERE dispatch_id=? ORDER BY rowid DESC LIMIT 1",
+                                  dispatch_id)
+            if not last:
+                # Acknowledges lack of a prior checkpoint or observed ownership.
+                last = {"id": self.save_checkpoint(dispatch_id, {"prior_checkpoint": "unavailable"}, goal)}
+            key = dispatch_id + ":continue"
+            self.db.execute("INSERT INTO continuation VALUES(?,?,?,?,'held',NULL,NULL)",
+                            (key, last["id"], dispatch_id, cause))
+            self.db.execute("UPDATE dispatch SET state='fence_pending' WHERE id=?", (dispatch_id,))
+            self.audit("continuation_held", dispatch_id, reason=cause, checkpoint=last["id"])
+            return key
+
+    def fence(self, dispatch_id):
+        record = self.dispatch(dispatch_id)
+        need(record and record["state"] in ("fence_pending", "fenced"), "Stage a checkpoint before fencing")
+        if record["state"] == "fenced":
+            return True
+        stopped = self.fx.stop(dispatch_id)
+        with self.store.transaction():
+            if stopped:
+                self.db.execute("UPDATE dispatch SET state='fenced' WHERE id=? AND state='fence_pending'", (dispatch_id,))
+            self.audit("fence_verified" if stopped else "fence_pending", dispatch_id)
+        return stopped
+
+    def consume(self, continuation, dispatch_id, proof):
+        chosen = self.db.execute("UPDATE continuation SET state='claimed',claimed_by=?,proof=?"
+                                 " WHERE id=? AND state='held'",
+                                 (dispatch_id, canonical(proof), continuation["id"])).rowcount
+        need(chosen == 1, "Continuation already claimed")
+        self.audit("continuation_claimed", continuation["id"], dispatch=dispatch_id)
+
+    def claim_clear(self, continuation_id, proof):
+        with self.store.transaction():
+            goal = self.goal(active=True)
+            cont = self.continuation(continuation_id)
+            need(cont and cont["state"] == "held", "Continuation is unavailable")
+            old = self.dispatch(cont["dispatch_id"])
+            need(old["state"] == "fenced" and cont["cause"] in ("context", "deadline", "early"),
+                 "Old context has not been fenced for manual clear")
+            task = self.task(old["task_id"])
+            need(task["active"] and self.last_dispatch(task["id"])["id"] == old["id"],
+                 "Task was replaced")
+            need(not goal["paused"] and not self.store.one("SELECT id FROM action WHERE state IN ('unknown','dispatching')"),
+                 "Reconcile before claim")
+            need(isinstance(proof, dict), "No fresh-context proof")
+            context = proof.get("context")
+            need(nonblank(context) and context != old["context"] and
+                 not self.store.one("SELECT id FROM dispatch WHERE context=?", context)
+                 and self.fx.verify_clear(continuation_id, proof), "No matching fresh-context proof")
+            if task["role"] == "leader":
+                need(self.adopt(task["id"]), "Inbox adoption still pending")
+            if task["role"] == "worker":
+                need(self.live_leader(), "Leader must be adopted before worker resumes")
+            pending_wait = self.gate_wait()
+            if not pending_wait:
+                decision = route(self.policy()["body"], task["role"], self.fx.read_observations(),
+                                 self.clock(), preferred=old["model"])
+                need(decision["status"] == "SELECTED", "Current policy or quota holds same-model continuation")
+                binding = next(r for r in self.policy()["body"]["roles"][task["role"]]["models"]
+                               if r["alias"] == old["model"])
+                need(binding == old["binding"] or all(binding[k] == old["binding"][k] for k in (
+                    "provider_hint", "provider_model_id", "account_ref", "host_ref", "effort")),
+                     "Same-model binding changed")
+            new = self.insert_dispatch(task, old["binding"], self.pointer("active"), old["epoch"]+1)
+            self.own(new, context, proof, "suspended" if pending_wait else "live")
+            self.consume(cont, new["id"], proof)
+            return self.dispatch(new["id"])
+
+    def accept_result(self, dispatch_id, evidence):
+        with self.store.transaction():
+            record = self.dispatch(dispatch_id)
+            goal = self.goal()
+            accepted = bool(goal and goal["status"] not in TERMINAL and record and record["state"] == "live"
+                            and self.task(record["task_id"])["active"])
+            if accepted:
+                self.save_checkpoint(dispatch_id, evidence, goal)
+            self.audit("result_accepted" if accepted else "stale_result", dispatch_id)
+            return accepted
+
+    def clock_due(self, record, wall):
+        since = wall - record["acquired"]
+        anchor = self.runtime_clocks.get(record["id"])
+        elapsed = getattr(self.clock, "elapsed", None)
+        if anchor and elapsed is not None and anchor[1] is not None and abs((elapsed - anchor[1]) - since) > 2:
+            return True
+        return wall < record["clock_basis"] or since >= 14400
+
+    def context_due(self, dispatch_id, *, early=False):
+        record = self.dispatch(dispatch_id)
+        if not record or record["acquired"] is None or record["state"] not in ("live", "suspended"):
+            return False
+        wall = self.clock()
+        if self.clock_due(record, wall):
+            return True
+        with self.store.transaction():
+            self.db.execute("UPDATE dispatch SET clock_basis=? WHERE id=?", (wall, dispatch_id))
+        return early
+
+    def terminate(self, state, goal_id):
+        self.db.execute("UPDATE goal SET status=?", (state,))
+        self.db.execute("UPDATE wait SET active=0")
+        self.db.execute("UPDATE continuation SET state='revoked' WHERE state='held'")
+        self.db.execute("UPDATE approval SET state='revoked' WHERE state='approved'")
+        self.audit(state.lower(), goal_id)
+
+    def cancel(self, owner):
+        self.require_owner(owner)
+        with self.store.transaction():
+            goal = self.goal(active=True)
+            self.terminate("CANCELLED", goal["id"])

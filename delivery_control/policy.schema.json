@@ -1,0 +1,733 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Delivery Control v1 draft policy",
+  "$defs": {
+    "model": {
+      "type": "object",
+      "properties": {
+        "rank": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "alias": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "provider_hint": {
+          "enum": [
+            "codex",
+            "muse",
+            "claude"
+          ]
+        },
+        "effort": {
+          "const": "high"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "mapping_verified": {
+          "type": "boolean"
+        },
+        "provider_model_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "account_ref": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "host_ref": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "quota_bucket_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "rank",
+        "alias",
+        "provider_hint",
+        "effort",
+        "enabled",
+        "mapping_verified",
+        "provider_model_id",
+        "account_ref",
+        "host_ref",
+        "quota_bucket_ids"
+      ],
+      "additionalProperties": false,
+      "then": {
+        "properties": {
+          "provider_model_id": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "account_ref": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "host_ref": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "quota_bucket_ids": {
+            "minItems": 1
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "mapping_verified": {
+            "const": true
+          }
+        }
+      }
+    }
+  },
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "description": {
+      "type": "string"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "mode": {
+      "const": "dry_run"
+    },
+    "live_activation_approved": {
+      "const": false
+    },
+    "routing": {
+      "type": "object",
+      "properties": {
+        "strategy": {
+          "const": "strict_priority"
+        },
+        "fallback_enabled": {
+          "type": "boolean"
+        },
+        "parallel_fallback": {
+          "const": false
+        },
+        "standby_mode": {
+          "const": "inactive"
+        },
+        "unknown_availability": {
+          "const": "hold_and_refresh"
+        },
+        "failback": {
+          "const": "next_safe_boundary"
+        },
+        "temporary_rate_limit": {
+          "const": "wait"
+        },
+        "auth_failure": {
+          "const": "owner_decision"
+        },
+        "all_unavailable": {
+          "const": "checkpoint_and_wait"
+        },
+        "auto_account_switch": {
+          "const": false
+        },
+        "auto_spend_credits": {
+          "const": false
+        },
+        "api_billing_fallback": {
+          "const": false
+        },
+        "allow_unlisted_models": {
+          "const": false
+        }
+      },
+      "required": [
+        "strategy",
+        "fallback_enabled",
+        "parallel_fallback",
+        "standby_mode",
+        "unknown_availability",
+        "failback",
+        "temporary_rate_limit",
+        "auth_failure",
+        "all_unavailable",
+        "auto_account_switch",
+        "auto_spend_credits",
+        "api_billing_fallback",
+        "allow_unlisted_models"
+      ],
+      "additionalProperties": false
+    },
+    "roles": {
+      "type": "object",
+      "properties": {
+        "leader": {
+          "type": "object",
+          "properties": {
+            "max_active_per_goal": {
+              "const": 1
+            },
+            "models": {
+              "type": "array",
+              "minItems": 4,
+              "items": false,
+              "prefixItems": [
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/model"
+                    },
+                    {
+                      "oneOf": [
+                        {
+                          "properties": {
+                            "alias": {
+                              "const": "Astra 6.2"
+                            },
+                            "provider_hint": {
+                              "const": "codex"
+                            }
+                          }
+                        },
+                        {
+                          "properties": {
+                            "alias": {
+                              "const": "Sol 6.2"
+                            },
+                            "provider_hint": {
+                              "const": "codex"
+                            }
+                          }
+                        },
+                        {
+                          "properties": {
+                            "alias": {
+                              "const": "Wonder 1.0"
+                            },
+                            "provider_hint": {
+                              "const": "muse"
+                            }
+                          }
+                        },
+                        {
+                          "properties": {
+                            "alias": {
+                              "const": "Opus 5.5"
+                            },
+                            "provider_hint": {
+                              "const": "claude"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "rank": {
+                          "const": 1
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/model"
+                    },
+                    {
+                      "oneOf": [
+                        {
+                          "properties": {
+                            "alias": {
+                              "const": "Astra 6.2"
+                            },
+                            "provider_hint": {
+                              "const": "codex"
+                            }
+                          }
+                        },
+                        {
+                          "properties": {
+                            "alias": {
+                              "const": "Sol 6.2"
+                            },
+                            "provider_hint": {
+                              "const": "codex"
+                            }
+                          }
+                        },
+                        {
+                          "properties": {
+                            "alias": {
+                              "const": "Wonder 1.0"
+                            },
+                            "provider_hint": {
+                              "const": "muse"
+                            }
+                          }
+                        },
+                        {
+                          "properties": {
+                            "alias": {
+                              "const": "Opus 5.5"
+                            },
+                            "provider_hint": {
+                              "const": "claude"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "rank": {
+                          "const": 2
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/model"
+                    },
+                    {
+                      "oneOf": [
+                        {
+                          "properties": {
+                            "alias": {
+                              "const": "Astra 6.2"
+                            },
+                            "provider_hint": {
+                              "const": "codex"
+                            }
+                          }
+                        },
+                        {
+                          "properties": {
+                            "alias": {
+                              "const": "Sol 6.2"
+                            },
+                            "provider_hint": {
+                              "const": "codex"
+                            }
+                          }
+                        },
+                        {
+                          "properties": {
+                            "alias": {
+                              "const": "Wonder 1.0"
+                            },
+                            "provider_hint": {
+                              "const": "muse"
+                            }
+                          }
+                        },
+                        {
+                          "properties": {
+                            "alias": {
+                              "const": "Opus 5.5"
+                            },
+                            "provider_hint": {
+                              "const": "claude"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "rank": {
+                          "const": 3
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/model"
+                    },
+                    {
+                      "oneOf": [
+                        {
+                          "properties": {
+                            "alias": {
+                              "const": "Astra 6.2"
+                            },
+                            "provider_hint": {
+                              "const": "codex"
+                            }
+                          }
+                        },
+                        {
+                          "properties": {
+                            "alias": {
+                              "const": "Sol 6.2"
+                            },
+                            "provider_hint": {
+                              "const": "codex"
+                            }
+                          }
+                        },
+                        {
+                          "properties": {
+                            "alias": {
+                              "const": "Wonder 1.0"
+                            },
+                            "provider_hint": {
+                              "const": "muse"
+                            }
+                          }
+                        },
+                        {
+                          "properties": {
+                            "alias": {
+                              "const": "Opus 5.5"
+                            },
+                            "provider_hint": {
+                              "const": "claude"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "rank": {
+                          "const": 4
+                        }
+                      }
+                    }
+                  ]
+                }
+              ],
+              "allOf": [
+                {
+                  "contains": {
+                    "properties": {
+                      "alias": {
+                        "const": "Astra 6.2"
+                      }
+                    }
+                  },
+                  "maxContains": 1
+                },
+                {
+                  "contains": {
+                    "properties": {
+                      "alias": {
+                        "const": "Sol 6.2"
+                      }
+                    }
+                  },
+                  "maxContains": 1
+                },
+                {
+                  "contains": {
+                    "properties": {
+                      "alias": {
+                        "const": "Wonder 1.0"
+                      }
+                    }
+                  },
+                  "maxContains": 1
+                },
+                {
+                  "contains": {
+                    "properties": {
+                      "alias": {
+                        "const": "Opus 5.5"
+                      }
+                    }
+                  },
+                  "maxContains": 1
+                }
+              ]
+            }
+          },
+          "required": [
+            "max_active_per_goal",
+            "models"
+          ],
+          "additionalProperties": false
+        },
+        "worker": {
+          "type": "object",
+          "properties": {
+            "max_active_per_goal": {
+              "const": 1
+            },
+            "models": {
+              "type": "array",
+              "minItems": 3,
+              "items": false,
+              "prefixItems": [
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/model"
+                    },
+                    {
+                      "oneOf": [
+                        {
+                          "properties": {
+                            "alias": {
+                              "const": "Terra 6.1"
+                            },
+                            "provider_hint": {
+                              "const": "codex"
+                            }
+                          }
+                        },
+                        {
+                          "properties": {
+                            "alias": {
+                              "const": "Muse Spark 1.3"
+                            },
+                            "provider_hint": {
+                              "const": "muse"
+                            }
+                          }
+                        },
+                        {
+                          "properties": {
+                            "alias": {
+                              "const": "Sonnet 5.5"
+                            },
+                            "provider_hint": {
+                              "const": "claude"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "rank": {
+                          "const": 1
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/model"
+                    },
+                    {
+                      "oneOf": [
+                        {
+                          "properties": {
+                            "alias": {
+                              "const": "Terra 6.1"
+                            },
+                            "provider_hint": {
+                              "const": "codex"
+                            }
+                          }
+                        },
+                        {
+                          "properties": {
+                            "alias": {
+                              "const": "Muse Spark 1.3"
+                            },
+                            "provider_hint": {
+                              "const": "muse"
+                            }
+                          }
+                        },
+                        {
+                          "properties": {
+                            "alias": {
+                              "const": "Sonnet 5.5"
+                            },
+                            "provider_hint": {
+                              "const": "claude"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "rank": {
+                          "const": 2
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/model"
+                    },
+                    {
+                      "oneOf": [
+                        {
+                          "properties": {
+                            "alias": {
+                              "const": "Terra 6.1"
+                            },
+                            "provider_hint": {
+                              "const": "codex"
+                            }
+                          }
+                        },
+                        {
+                          "properties": {
+                            "alias": {
+                              "const": "Muse Spark 1.3"
+                            },
+                            "provider_hint": {
+                              "const": "muse"
+                            }
+                          }
+                        },
+                        {
+                          "properties": {
+                            "alias": {
+                              "const": "Sonnet 5.5"
+                            },
+                            "provider_hint": {
+                              "const": "claude"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "rank": {
+                          "const": 3
+                        }
+                      }
+                    }
+                  ]
+                }
+              ],
+              "allOf": [
+                {
+                  "contains": {
+                    "properties": {
+                      "alias": {
+                        "const": "Terra 6.1"
+                      }
+                    }
+                  },
+                  "maxContains": 1
+                },
+                {
+                  "contains": {
+                    "properties": {
+                      "alias": {
+                        "const": "Muse Spark 1.3"
+                      }
+                    }
+                  },
+                  "maxContains": 1
+                },
+                {
+                  "contains": {
+                    "properties": {
+                      "alias": {
+                        "const": "Sonnet 5.5"
+                      }
+                    }
+                  },
+                  "maxContains": 1
+                }
+              ]
+            }
+          },
+          "required": [
+            "max_active_per_goal",
+            "models"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "leader",
+        "worker"
+      ],
+      "additionalProperties": false
+    },
+    "context": {
+      "const": {
+        "max_age_seconds": 14400,
+        "automatic_clear": false,
+        "continuation_storage": "external_durable",
+        "require_checkpoint": true
+      }
+    },
+    "polling": {
+      "const": {
+        "local_seconds": 15,
+        "external_seconds": 60,
+        "provider_seconds": 60,
+        "max_backoff_seconds": 900,
+        "continuous_enabled": false,
+        "native_wakes_enabled": false
+      }
+    },
+    "safety": {
+      "const": {
+        "external_mutations": "manual_exact_owner_approval",
+        "require_verified_launch_receipt": true,
+        "reconcile_unknown_actions": true,
+        "require_fencing": true
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "description",
+    "revision",
+    "mode",
+    "live_activation_approved",
+    "routing",
+    "roles",
+    "context",
+    "polling",
+    "safety"
+  ],
+  "additionalProperties": false
+}

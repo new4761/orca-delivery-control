@@ -1,0 +1,75 @@
+{
+  "now": 1800000000,
+  "observations": [
+    {
+      "provider": "codex",
+      "account": "fixture-account",
+      "host": "fixture-host",
+      "model": "fixture-astra-6.2",
+      "observed": 1800000000,
+      "expires": 1800000300,
+      "status": "exhausted",
+      "source": "fixture"
+    },
+    {
+      "provider": "codex",
+      "account": "fixture-account",
+      "host": "fixture-host",
+      "model": "fixture-sol-6.2",
+      "observed": 1800000000,
+      "expires": 1800000300,
+      "status": "ready",
+      "source": "fixture"
+    },
+    {
+      "provider": "muse",
+      "account": "fixture-account",
+      "host": "fixture-host",
+      "model": "fixture-wonder-1.0",
+      "observed": 1800000000,
+      "expires": 1800000300,
+      "status": "ready",
+      "source": "fixture"
+    },
+    {
+      "provider": "claude",
+      "account": "fixture-account",
+      "host": "fixture-host",
+      "model": "fixture-opus-5.5",
+      "observed": 1800000000,
+      "expires": 1800000300,
+      "status": "ready",
+      "source": "fixture"
+    },
+    {
+      "provider": "codex",
+      "account": "fixture-account",
+      "host": "fixture-host",
+      "model": "fixture-terra-6.1",
+      "observed": 1800000000,
+      "expires": 1800000300,
+      "status": "ready",
+      "source": "fixture"
+    },
+    {
+      "provider": "muse",
+      "account": "fixture-account",
+      "host": "fixture-host",
+      "model": "fixture-muse-spark-1.3",
+      "observed": 1800000000,
+      "expires": 1800000300,
+      "status": "ready",
+      "source": "fixture"
+    },
+    {
+      "provider": "claude",
+      "account": "fixture-account",
+      "host": "fixture-host",
+      "model": "fixture-sonnet-5.5",
+      "observed": 1800000000,
+      "expires": 1800000300,
+      "status": "ready",
+      "source": "fixture"
+    }
+  ]
+}

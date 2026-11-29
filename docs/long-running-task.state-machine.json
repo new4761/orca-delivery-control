@@ -1,0 +1,479 @@
+{
+  "schemaVersion": 1,
+  "id": "orca-delivery-control-long-running-task-v1",
+  "title": "Delivery Control · Long-running task",
+  "mode": "custom",
+  "run": null,
+  "source": {
+    "kind": "document",
+    "label": "Goal, approvals and fresh AI handoff",
+    "connection": "disconnected",
+    "explanation": "Use this graph as a manual workflow. The State Machine document does not start agents, reset sessions, monitor external systems, or run approvals."
+  },
+  "workflow": {
+    "version": 1,
+    "startStateId": "goal",
+    "terminalStateIds": [
+      "done",
+      "canceled"
+    ],
+    "record": "Keep one durable goal record with its current revision, slice, delivery phase, wait condition, checkpoints and action receipts.",
+    "approvalPolicy": "Bind each authorization to the current goal, slice, action, exact target, arguments and preconditions. Re-read the approval before the action and invalidate it when the target changes.",
+    "sessionRollover": {
+      "thresholdMinutes": 240,
+      "clock": "Elapsed wall-clock time for each owned execution context, including waits. Reset the clock after verified transfer of ownership.",
+      "eligiblePhases": [
+        "issue",
+        "work",
+        "verify",
+        "merge",
+        "deploy",
+        "verify-release",
+        "next",
+        "waiting"
+      ],
+      "trigger": "At four hours, or on an earlier harness deadline, persist a checkpoint at the next safe boundary. Keep checkpoints current between handoffs.",
+      "safety": "Hold one continuation outside the chat. Verify old-executor fencing and correlate a genuinely fresh context before one atomic claim. An uncertain stop or context leaves the continuation held.",
+      "checkpointFields": [
+        "goal, revision, scope and done-means",
+        "slice, task, authority epoch and policy revision",
+        "phase, exact wait or next action",
+        "worktree, branch, HEAD and dirty fingerprint",
+        "approved action targets and unresolved receipts",
+        "evidence, checkpoint and continuation IDs"
+      ]
+    },
+    "contract": "02-DELIVERY-CONTRACT.md"
+  },
+  "states": [
+    {
+      "id": "goal",
+      "label": "Accept goal",
+      "kind": "start",
+      "position": {
+        "x": 352,
+        "y": 24
+      },
+      "nextAction": "Record the approved objective, scope, measurable done-means and completion or cancellation conditions. Set up one durable goal record. Reuse the same record across sessions."
+    },
+    {
+      "id": "issue",
+      "label": "Prepare one slice",
+      "kind": "state",
+      "position": {
+        "x": 352,
+        "y": 136
+      },
+      "nextAction": "Reserve one authorized slice and confirm its worktree and branch. Link an existing issue or draft one locally. An issue write needs its own exact approval."
+    },
+    {
+      "id": "work",
+      "label": "Implement and test",
+      "kind": "state",
+      "position": {
+        "x": 352,
+        "y": 248
+      },
+      "nextAction": "Implement the active slice and verify its diff and local checks. Save checkpoints at safe boundaries. For external delivery, obtain the individual commit, push and PR approvals before the corresponding actions."
+    },
+    {
+      "id": "verify",
+      "label": "Verify exact PR",
+      "kind": "gate",
+      "position": {
+        "x": 352,
+        "y": 360
+      },
+      "nextAction": "Check the current PR head, base, mergeability, required CI, required reviews and independent review. A changed head invalidates old evidence and approvals. Resume when the recorded condition for this exact target changes."
+    },
+    {
+      "id": "merge",
+      "label": "Approve and merge",
+      "kind": "gate",
+      "position": {
+        "x": 352,
+        "y": 472
+      },
+      "nextAction": "Require exact owner approval and recheck the PR head, base conditions and merge method. Record intent before dispatch. If merge triggers deployment, confirm its approval first. Record the actual merge receipt."
+    },
+    {
+      "id": "deploy",
+      "label": "Approve deployment",
+      "kind": "gate",
+      "position": {
+        "x": 352,
+        "y": 584
+      },
+      "nextAction": "Confirm the approved environment, artifact and provenance. Record the operation before dispatch. If merge already started the approved rollout, follow that original operation."
+    },
+    {
+      "id": "verify-release",
+      "label": "Verify running release",
+      "kind": "gate",
+      "position": {
+        "x": 352,
+        "y": 696
+      },
+      "nextAction": "Read the actual running revision or artifact, verify rollout completion, and run the required acceptance checks. Record the evidence and any checks pending."
+    },
+    {
+      "id": "next",
+      "label": "Evaluate done-means",
+      "kind": "gate",
+      "position": {
+        "x": 352,
+        "y": 808
+      },
+      "nextAction": "Compare measured evidence with the original done-means. If the goal remains open, reserve one explicitly authorized next slice or wait for a named scope decision. Any issue closure requires its own approval."
+    },
+    {
+      "id": "done",
+      "label": "Goal completed",
+      "kind": "terminal",
+      "position": {
+        "x": 352,
+        "y": 920
+      },
+      "nextAction": "Record the verified outcome. Retire waits and held continuations. Late events may resolve outstanding receipts without opening new execution."
+    },
+    {
+      "id": "waiting",
+      "label": "Wait for exact evidence",
+      "kind": "state",
+      "position": {
+        "x": 24,
+        "y": 360
+      },
+      "nextAction": "Persist the phase, item revision and exact owner decision, CI head, release target, or recovery condition. Suspend after independent authorized work. Wake only on matching current evidence. Preserve the wait through a context handoff."
+    },
+    {
+      "id": "checkpoint",
+      "label": "Save held checkpoint",
+      "kind": "state",
+      "position": {
+        "x": 24,
+        "y": 472
+      },
+      "nextAction": "At four hours or an earlier handoff trigger, save and read back the current goal, workspace, phase, wait, authority epoch and pending receipts. Fence the old executor and persist one held continuation outside its chat. An uncertain stop keeps it held."
+    },
+    {
+      "id": "clear",
+      "label": "Verify fresh context",
+      "kind": "gate",
+      "position": {
+        "x": 24,
+        "y": 584
+      },
+      "nextAction": "Correlate a supported reset or approved fresh session to the held continuation. Verify the old executor is fenced, fresh context evidence is genuine, and any in-flight effects are accounted for. Preserve the hold on uncertainty."
+    },
+    {
+      "id": "resume",
+      "label": "Claim and restore",
+      "kind": "state",
+      "position": {
+        "x": 24,
+        "y": 696
+      },
+      "nextAction": "Read the current ledger with the exact goal ID. For handoff, claim the continuation once, advance the authority epoch and start the clock only on ownership transfer. Recheck workspace, current policy, evidence and approval. Restore the recorded phase and any unchanged wait."
+    },
+    {
+      "id": "reconcile",
+      "label": "Reconcile original action",
+      "kind": "gate",
+      "position": {
+        "x": 680,
+        "y": 528
+      },
+      "nextAction": "Query authoritative state using the original action or dispatch ID. Hold overlapping work until the actual effect is known. Resume the recorded phase from verified evidence. A retry requires proven non-effect and any required new approval."
+    },
+    {
+      "id": "canceled",
+      "label": "Goal cancelled",
+      "kind": "terminal",
+      "position": {
+        "x": 24,
+        "y": 920
+      },
+      "nextAction": "Stop new execution and retire waits and continuations. Preserve the work and reconcile outstanding effects from the original receipts. Late events leave the goal closed."
+    }
+  ],
+  "transitions": [
+    {
+      "id": "verify-work",
+      "from": "verify",
+      "to": "work",
+      "label": "Fix or recheck",
+      "conditional": true
+    },
+    {
+      "id": "verify-merge",
+      "from": "verify",
+      "to": "merge",
+      "label": "Verified PR head",
+      "conditional": true
+    },
+    {
+      "id": "merge-deploy",
+      "from": "merge",
+      "to": "deploy",
+      "label": "Merge confirmed",
+      "conditional": true
+    },
+    {
+      "id": "deploy-release",
+      "from": "deploy",
+      "to": "verify-release",
+      "label": "Rollout completed",
+      "conditional": true
+    },
+    {
+      "id": "merge-next",
+      "from": "merge",
+      "to": "next",
+      "label": "No deployment required in scope",
+      "conditional": true
+    },
+    {
+      "id": "release-next",
+      "from": "verify-release",
+      "to": "next",
+      "label": "Release evidence recorded",
+      "conditional": true
+    },
+    {
+      "id": "next-done",
+      "from": "next",
+      "to": "done",
+      "label": "Done-means met",
+      "conditional": true
+    },
+    {
+      "id": "next-wait",
+      "from": "next",
+      "to": "waiting",
+      "label": "Approval or result needed",
+      "conditional": true
+    },
+    {
+      "id": "issue-wait",
+      "from": "issue",
+      "to": "waiting",
+      "label": "Required issue write awaits OK",
+      "conditional": true
+    },
+    {
+      "id": "verify-wait",
+      "from": "verify",
+      "to": "waiting",
+      "label": "Checks, review or approval pending",
+      "conditional": true
+    },
+    {
+      "id": "merge-wait",
+      "from": "merge",
+      "to": "waiting",
+      "label": "Approval or merge result pending",
+      "conditional": true
+    },
+    {
+      "id": "deploy-wait",
+      "from": "deploy",
+      "to": "waiting",
+      "label": "Approval or deployment result pending",
+      "conditional": true
+    },
+    {
+      "id": "release-wait",
+      "from": "verify-release",
+      "to": "waiting",
+      "label": "Acceptance or owner action pending",
+      "conditional": true
+    },
+    {
+      "id": "wait-resume",
+      "from": "waiting",
+      "to": "resume",
+      "label": "Matching event, fresh context already verified if required",
+      "conditional": true
+    },
+    {
+      "id": "work-checkpoint",
+      "from": "work",
+      "to": "checkpoint",
+      "label": "Four hours or earlier handoff required",
+      "conditional": true
+    },
+    {
+      "id": "next-checkpoint",
+      "from": "next",
+      "to": "checkpoint",
+      "label": "Next slice needs fresh context",
+      "conditional": true
+    },
+    {
+      "id": "checkpoint-clear",
+      "from": "checkpoint",
+      "to": "clear",
+      "label": "Held continuation read back",
+      "conditional": true
+    },
+    {
+      "id": "clear-resume",
+      "from": "clear",
+      "to": "resume",
+      "label": "Fencing and fresh context verified",
+      "conditional": true
+    },
+    {
+      "id": "resume-work",
+      "from": "resume",
+      "to": "work",
+      "label": "Saved phase is work",
+      "conditional": true
+    },
+    {
+      "id": "resume-issue",
+      "from": "resume",
+      "to": "issue",
+      "label": "Saved phase is issue",
+      "conditional": true
+    },
+    {
+      "id": "resume-verify",
+      "from": "resume",
+      "to": "verify",
+      "label": "Saved phase is verification",
+      "conditional": true
+    },
+    {
+      "id": "resume-merge",
+      "from": "resume",
+      "to": "merge",
+      "label": "Saved phase is merge",
+      "conditional": true
+    },
+    {
+      "id": "resume-deploy",
+      "from": "resume",
+      "to": "deploy",
+      "label": "Saved phase is deploy",
+      "conditional": true
+    },
+    {
+      "id": "resume-release",
+      "from": "resume",
+      "to": "verify-release",
+      "label": "Saved phase is release verification",
+      "conditional": true
+    },
+    {
+      "id": "resume-next",
+      "from": "resume",
+      "to": "next",
+      "label": "Saved phase is next slice",
+      "conditional": true
+    },
+    {
+      "id": "wait-canceled",
+      "from": "waiting",
+      "to": "canceled",
+      "label": "Owner cancels",
+      "conditional": true
+    },
+    {
+      "id": "next-canceled",
+      "from": "next",
+      "to": "canceled",
+      "label": "Owner cancels",
+      "conditional": true
+    },
+    {
+      "id": "goal-issue",
+      "from": "goal",
+      "to": "issue",
+      "label": "Goal and done-means approved"
+    },
+    {
+      "id": "issue-work",
+      "from": "issue",
+      "to": "work",
+      "label": "Authorized slice and checkout ready"
+    },
+    {
+      "id": "work-verify",
+      "from": "work",
+      "to": "verify",
+      "label": "Local checks and PR head recorded"
+    },
+    {
+      "id": "work-next",
+      "from": "work",
+      "to": "next",
+      "label": "Local acceptance is the authorized scope",
+      "conditional": true
+    },
+    {
+      "id": "next-issue",
+      "from": "next",
+      "to": "issue",
+      "label": "Next slice explicitly authorized",
+      "conditional": true
+    },
+    {
+      "id": "work-waiting",
+      "from": "work",
+      "to": "waiting",
+      "label": "Required approval pending",
+      "conditional": true
+    },
+    {
+      "id": "waiting-checkpoint",
+      "from": "waiting",
+      "to": "checkpoint",
+      "label": "Context deadline during wait",
+      "conditional": true
+    },
+    {
+      "id": "resume-waiting",
+      "from": "resume",
+      "to": "waiting",
+      "label": "Saved wait is still pending",
+      "conditional": true
+    },
+    {
+      "id": "merge-reconcile",
+      "from": "merge",
+      "to": "reconcile",
+      "label": "Merge response uncertain",
+      "conditional": true
+    },
+    {
+      "id": "deploy-reconcile",
+      "from": "deploy",
+      "to": "reconcile",
+      "label": "Deployment response uncertain",
+      "conditional": true
+    },
+    {
+      "id": "reconcile-resume",
+      "from": "reconcile",
+      "to": "resume",
+      "label": "Original result verified",
+      "conditional": true
+    },
+    {
+      "id": "reconcile-waiting",
+      "from": "reconcile",
+      "to": "waiting",
+      "label": "Original result remains unknown",
+      "conditional": true
+    },
+    {
+      "id": "reconcile-canceled",
+      "from": "reconcile",
+      "to": "canceled",
+      "label": "Owner cancels, retain receipt",
+      "conditional": true
+    }
+  ]
+}
