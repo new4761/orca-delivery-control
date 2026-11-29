@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "delivery-control",
   "name": "Delivery Control",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Review fixture execution, policy drafts, quota observations and recovery history.",
   "engines": { "orca": ">=1.4.281" },
   "execution": "sandboxed-ui",

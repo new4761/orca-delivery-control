@@ -5,6 +5,7 @@ const defaults = JSON.parse(document.getElementById("defaults").textContent);
 const host = window.orca;
 const draftKey = "delivery-control-draft-v1";
 const snapshotKey = "delivery-control-snapshot-v1";
+const presetKey = "delivery-control-presets-v1";
 const names = ["Overview", "Failover", "Providers", "History"];
 const providerNames = { codex: "Codex", muse: "Muse", claude: "Claude" };
 const clone = value => JSON.parse(JSON.stringify(value));
@@ -26,6 +27,9 @@ const age = value => value == null ? "Unknown" : Math.floor(value / 3600) + "h "
 let page = "Overview", role = "leader", view = defaults.fixture, imported = false;
 let draft = clone(defaults.policy), baselineRevision = 0, dirty = false, ready = false, dragging = null;
 let simulation = "healthy", trace = null, filter = {}, busy = false;
+let catalog = {revision:0, presets:[], assignments:[]}, catalogReady = false, catalogBusy = false;
+let editorPreset = "", legacyDraft = clone(defaults.policy), sessionChoice = "", assignChoice = "";
+let failoverView = "presets";
 
 function el(tag, cls, ...children) {
   const element = document.createElement(tag);
@@ -107,6 +111,180 @@ async function writeLocal(value, key = draftKey) {
   if (host?.storage?.set) await host.storage.set(key, value);
   else window.localStorage.setItem(key, JSON.stringify(value));
 }
+function checkedCatalog(saved) {
+  if (saved == null) return {revision:0, presets:[], assignments:[]};
+  const ids = new Set(), names = new Set(), assignments = new Set();
+  if (!Number.isSafeInteger(saved.revision) || saved.revision < 0 ||
+      !Array.isArray(saved.presets) || !Array.isArray(saved.assignments)) throw new Error("Invalid preset catalog.");
+  for (const p of saved.presets) {
+    if (!p || typeof p.id !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(p.id) ||
+        typeof p.name !== "string" || !p.name.trim() || ids.has(p.id) || names.has(p.name.toLowerCase()) ||
+        !Array.isArray(p.versions) || !p.versions.length ||
+        !p.versions.every((v,i) => v?.version === i+1 &&
+          v.policy?.roles?.leader?.models && v.policy?.roles?.worker?.models)) throw new Error("Invalid or ambiguous preset catalog.");
+    ids.add(p.id); names.add(p.name.toLowerCase());
+  }
+  for (const a of saved.assignments) {
+    const key = JSON.stringify([a?.ledger_id, a?.task_id]);
+    if (!a || typeof a.ledger_id !== "string" || typeof a.task_id !== "string" ||
+        !saved.presets.find(p => p.id === a.preset_id)?.versions.some(v => v.version === a.version) ||
+        assignments.has(key)) throw new Error("Invalid or ambiguous saved session assignment.");
+    assignments.add(key);
+  }
+  return saved;
+}
+async function changeCatalog(mutator) {
+  if (!catalogReady || catalogBusy) throw new Error("Preset storage is not ready.");
+  catalogBusy = true;
+  try {
+    const latest = checkedCatalog(await readLocal(presetKey));
+    if (latest.revision !== catalog.revision || JSON.stringify(latest) !== JSON.stringify(catalog)) {
+      throw new Error("Preset catalog changed. Reload before saving.");
+    }
+    const next = clone(catalog);
+    mutator(next);
+    next.revision += 1;
+    checkedCatalog(next);
+    await writeLocal(next, presetKey);
+    catalog = next;
+  } finally { catalogBusy = false; }
+}
+function presetById(id) { return catalog.presets.find(p => p.id === id); }
+function latestPreset(p) { return p?.versions.at(-1); }
+function selectEditor(id) {
+  if (dirty) {
+    notify("Save current edits before switching preset.");
+    render(); return;
+  }
+  const chosen = presetById(id);
+  if (id && !chosen) { notify("Preset not found."); render(); return; }
+  if (!editorPreset) legacyDraft = clone(draft);
+  editorPreset = id;
+  draft = clone(chosen ? latestPreset(chosen).policy : legacyDraft);
+  trace = null; render();
+  document.getElementById("preset-editor")?.focus();
+}
+function createPreset() {
+  const field = el("input", "text-input");
+  field.type = "text"; field.maxLength = 80; field.placeholder = "e.g. Codex first";
+  dialog("Create named preset", small("Save a copy of the current editor, including both role orders. The legacy draft is unchanged."),
+    el("label", "", "Preset name", field),
+    button("Create preset", async () => {
+      const name = field.value.trim();
+      if (!name || name.toLowerCase() === "default fixture") throw new Error("Choose a nonempty, unique preset name.");
+      const id = "preset-" + Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,"0")).join("");
+      const version = {version:1, policy:clone(draft)};
+      await changeCatalog(next => {
+        if (next.presets.some(p => p.name.toLowerCase() === name.toLowerCase()))
+          throw new Error("A preset with that name already exists.");
+        next.presets.push({id, name, versions:[version]});
+      });
+      field.closest("dialog").close();
+      if (!dirty) selectEditor(id);
+      else render();
+      notify("Named preset saved · v1. Current sessions are unchanged.");
+    }, {cls:"primary"}));
+}
+async function savePresetVersion() {
+  const selected = presetById(editorPreset);
+  if (!selected || !dirty) return;
+  const pending = clone(draft), id = selected.id;
+  await changeCatalog(next => {
+    const target = next.presets.find(p => p.id === id);
+    target.versions.push({version:latestPreset(target).version+1,policy:pending});
+  });
+  dirty = JSON.stringify(draft) !== JSON.stringify(pending);
+  notify("Preset version saved. Existing session pins are unchanged.");
+  render(); document.getElementById("save-preset-version")?.focus();
+}
+function bindingPin(slot) {
+  const b = slot?.preset_binding;
+  return b ? {preset_id:b.preset_id,version:b.version,policy_revision:b.policy_revision,policy_hash:b.policy_hash} : null;
+}
+function eligibleSnapshot() {
+  return imported && typeof view.ledger_id === "string" && /^[a-f0-9]{32}$/.test(view.ledger_id) &&
+    view.goal && typeof view.goal.id === "string" && Number.isSafeInteger(view.goal.item_version) &&
+    new Set(view.slots.map(s => s.task)).size === view.slots.length &&
+    view.slots.every(s => typeof s.task === "string" && ["leader","worker"].includes(s.role));
+}
+function localAssignment(slot) {
+  return catalog.assignments.find(a => a.ledger_id === view.ledger_id && a.task_id === slot?.task);
+}
+function sessionEvidence(slot) {
+  const b = slot.preset_binding;
+  const a = localAssignment(slot);
+  const match = b && a && a.preset_id === b.preset_id && a.version === b.version;
+  const state = slot.preset_state;
+  return [b && small("Controller: " + b.name + " · v" + b.version + " · policy r" + b.policy_revision),
+    pill(state === "fixture_verified" ? "Fixture verified" : state === "fixture_configured" ? "Fixture configured" :
+      "Held / not verified", state === "fixture_verified" ? "good" : state === "fixture_configured" ? "mode" : "warn"),
+    a && small("Local assignment: " + (presetById(a.preset_id)?.name || "Missing preset") + " · v" + a.version +
+      (match ? " · matches last snapshot" : " · configured only")),
+    slot.preset_reason && small(slot.preset_reason)];
+}
+function assignmentBundle(a) {
+  const p = presetById(a.preset_id), version = p?.versions.find(v => v.version === a.version);
+  if (!p || !version) throw new Error("Saved assignment refers to a missing preset version.");
+  return {schema_version:1,mode:"fixture",ledger_id:a.ledger_id,goal_id:a.goal_id,
+    item_version:a.item_version,task_id:a.task_id,expected_binding:a.expected_binding,
+    preset:{id:p.id,name:p.name,version:a.version,policy:version.policy}};
+}
+function presetPanel() {
+  const picker = selectField("Preset editor", [["","Legacy draft"],
+    ...catalog.presets.map(p => [p.id,p.name + " · v" + latestPreset(p).version])], editorPreset, selectEditor);
+  picker.querySelector("select").id = "preset-editor";
+  picker.querySelector("select").disabled = !catalogReady;
+  const current = presetById(editorPreset);
+  return card(el("div","between",el("h2","","Named failover presets"),pill("Local configuration","mode")),
+    picker, current && small("Editing " + current.name + " · v" + latestPreset(current).version +
+      (dirty ? " · unsaved edits" : " · saved")),
+    el("div","toolbar",button("New preset",createPreset,{disabled:!catalogReady || catalogBusy}),
+      current && button("Save preset version",savePresetVersion,{id:"save-preset-version",disabled:!dirty || catalogBusy})),
+    small("Each saved version is immutable. New versions never change a started session."));
+}
+function assignmentPanel() {
+  const valid = eligibleSnapshot();
+  const available = valid ? view.slots : [];
+  const chosen = available.find(s => s.task === sessionChoice);
+  const chosenPreset = presetById(assignChoice);
+  const existing = chosen && localAssignment(chosen);
+  const sessionPicker = selectField("Fixture session",[["","Choose session"],...available.map(s=>[s.task,label(s.role)+" · "+s.bot+" · "+s.task])],
+    chosen ? sessionChoice : "", value=>{sessionChoice=value;render();document.getElementById("fixture-session-select")?.focus();});
+  sessionPicker.querySelector("select").id = "fixture-session-select";
+  const presetPicker = selectField("Assign preset",[["","Choose preset"],...catalog.presets.map(p=>[p.id,p.name+" · v"+latestPreset(p).version])],
+    chosenPreset ? assignChoice : "",value=>{assignChoice=value;render();document.getElementById("assignment-preset-select")?.focus();});
+  presetPicker.querySelector("select").id = "assignment-preset-select";
+  presetPicker.querySelector("select").disabled = !chosen || Boolean(chosen.dispatch);
+  const canAssign = chosen && !chosen.dispatch && !["COMPLETED","CANCELLED"].includes(view.goal.status)
+    && (!chosen.preset_binding || chosen.preset_state === "fixture_configured");
+  const save = async () => {
+    if (!canAssign || !chosenPreset || !eligibleSnapshot()) throw new Error("Select an unstarted fixture session and preset.");
+    const version = latestPreset(chosenPreset).version;
+    const a = {ledger_id:view.ledger_id,goal_id:view.goal.id,item_version:view.goal.item_version,
+      task_id:chosen.task,preset_id:chosenPreset.id,version,expected_binding:bindingPin(chosen)};
+    await changeCatalog(next => {
+      next.assignments = next.assignments.filter(x => x.ledger_id !== a.ledger_id || x.task_id !== a.task_id);
+      next.assignments.push(a);
+    });
+    notify("Assignment saved locally. Export and apply to the fixture controller; not live applied.");
+    render(); document.getElementById("export-assignment")?.focus();
+  };
+  return card(el("div","between",el("h2","","Session assignments"),pill("Live not connected","warn")),
+    small("A session here is a controller task, not an Orca chat. Import a fresh private fixture snapshot to assign it."),
+    valid ? small("Ledger " + view.ledger_id.slice(0,8) + " · " + view.goal.id) :
+      explain("No assignable controller identity", "Import status from prepare-demo. Sample or legacy snapshots cannot establish an assignment target."),
+    sessionPicker,
+    chosen && el("div","stack",el("h3","","Assignment evidence"),...sessionEvidence(chosen),
+      chosen.dispatch && explain("Pinned for this session", "Running, held or previously started sessions cannot be reassigned. Start a new authorized task instead.")),
+    presetPicker,
+    el("div","toolbar",button("Save assignment",save,{id:"session-focus",disabled:!catalogReady || catalogBusy || !canAssign || !chosenPreset}),
+      existing && !chosen.dispatch && button("Export assignment JSON",()=>textDialog("Export fixture assignment",
+        "Save this JSON to a file and run preset-apply on the exact private ledger, then import fresh status. No live launch is performed.",
+        JSON.stringify(assignmentBundle(existing),null,2)),{id:"export-assignment"})),
+    available.length > 0 && el("div","stack",available.filter(s=>s.task !== chosen?.task).map(s=>el("div","session-summary stack",
+      el("h3","",label(s.role)+" · "+s.bot),...sessionEvidence(s)))),
+    small("Configured is local intent. Fixture verified is evidence from the last imported fake dispatch. Live applied is unavailable."));
+}
 function readSnapshot(text) {
   if (text.length > 1_000_000) throw new Error("Snapshot is too large.");
   const data = JSON.parse(text);
@@ -140,6 +318,7 @@ function openImport() {
       const next = readSnapshot(textarea.value);
       view = next;
       imported = true;
+      sessionChoice = "";
       textarea.closest("dialog").close();
       render();
       document.getElementById("open-import")?.focus();
@@ -157,6 +336,7 @@ function statusToolbar() {
       await writeLocal({snapshot:null}, snapshotKey);
       view = defaults.fixture;
       imported = false;
+      sessionChoice = "";
       render();
       document.getElementById("open-import")?.focus();
     }));
@@ -167,6 +347,7 @@ function overview() {
     statusToolbar())];
   const wait = view.wait;
   const state = label(g.status);
+  const singleWorker = view.slots.length === 1 && view.slots[0].role === "worker";
   const top = card(
     el("div", "between", small("Managed goal"), pill(state, wait ? "warn" : g.status === "COMPLETED" ? "good" : "")),
     el("h2", "", g.id === "fixture-pos-101" ? "POS release verification" : g.id),
@@ -177,16 +358,20 @@ function overview() {
     statusToolbar()
   );
   top.classList.add("hero");
-  const slots = el("div", "stack slot-grid", ["leader", "worker"].map(name => {
+  const slots = el("div", singleWorker ? "stack" : "stack slot-grid", (singleWorker ? ["worker"] : ["leader", "worker"]).map(name => {
     const slot = view.slots.find(row => row.role === name);
     const isWaiting = ["fenced", "fence_pending", "suspended", "waiting", "unknown"].includes(slot?.state);
     const time = slot?.acquired == null ? null : Math.max(0, view.observed_ts - slot.acquired);
     return card(el("div", "between", el("h3", "", label(name)), pill(slot?.state ? label(slot.state) : "Standby", isWaiting ? "warn" : "")),
       el("p", "model", slot?.model || "Awaiting assignment"),
+      slot?.preset_binding && small(slot.preset_binding.name + " · v" + slot.preset_binding.version),
+      slot?.preset_state && pill(slot.preset_state === "fixture_verified" ? "Fixture verified" : slot.preset_state === "fixture_configured" ? "Fixture configured" : "Preset held"),
       fields([["Bot", slot?.bot], ["Context age", time == null ? "Unknown" : age(time) + " / 4h"],
         ["Provider", providerNames[slot?.provider]], ["Requested effort", slot?.effort ? label(slot.effort) : null]]),
       slot && details("Execution details", fields([["Effective model", slot.effective], ["Account", slot.account],
-        ["Task", slot.task], ["Epoch", slot.epoch], ["Context", slot.context], ["Next eligible", slot.next_eligible], ["Last switch", slot.last_switch]])));
+        ["Task", slot.task], ["Epoch", slot.epoch], ["Context", slot.context], ["Next eligible", slot.next_eligible],
+        ["Last switch", slot.last_switch],
+        ...(["single_worker", "single_worker_fallback"].includes(slot.launch_mode) ? [["Launch mode", label(slot.launch_mode)]] : [])])));
   }));
   const held = view.held_contexts;
   const resume = item => button("Show resume brief", () => textDialog("Resume brief",
@@ -200,7 +385,7 @@ function overview() {
     held.length > 1 && held.map(item => details(item.task_id + " · " + label(item.cause), resume(item))),
     view.pending_actions.length > 0 && explain("Unresolved actions", view.pending_actions.map(a => label(a.kind)).join(", ")),
     el("div", "toolbar", button("View evidence", () => navigate("History")), held.length === 1 && resume(held[0])));
-  return [top, line("Execution slots"), slots, recovery];
+  return [top, line(singleWorker ? "Single worker" : "Execution slots"), slots, recovery];
 }
 function ranks() {
   return draft.roles[role].models;
@@ -293,7 +478,7 @@ function simulate() {
   return { title: "Waiting for an eligible model", items };
 }
 async function saveDraft() {
-  if (busy || !ready || !dirty) return;
+  if (editorPreset || busy || !ready || !dirty) return;
   busy = true;
   const pending = clone(draft);
   try {
@@ -301,6 +486,7 @@ async function saveDraft() {
     if ((current?.version || 0) !== baselineRevision) throw new Error("Saved draft changed. Reload the panel before saving.");
     await writeLocal({ version: baselineRevision + 1, policy: pending });
     baselineRevision += 1;
+    legacyDraft = clone(pending);
     dirty = JSON.stringify(draft) !== JSON.stringify(pending);
     notify("Policy draft saved locally.");
   } finally {
@@ -319,6 +505,13 @@ function showDiff() {
     }), explain("Activation unavailable", "An authenticated controller connection and verified model mappings are required."));
 }
 function failover() {
+  const switcher = el("div","segment",["presets","sessions"].map(name => {
+    const control = button(label(name),()=>{failoverView=name;render();document.getElementById("failover-"+name)?.focus();},
+      {id:"failover-"+name});
+    control.setAttribute("aria-pressed", String(failoverView===name));
+    return control;
+  }));
+  if (failoverView === "sessions") return [switcher,assignmentPanel()];
   const checkbox = el("input", "");
   checkbox.type = "checkbox";
   checkbox.checked = draft.routing.fallback_enabled;
@@ -327,12 +520,26 @@ function failover() {
     changed(); render(); document.getElementById("failover-toggle")?.focus();
   };
   checkbox.id = "failover-toggle";
-  const initial = card(el("div", "between", el("h2", "", "Policy draft"), button("Review changes", showDiff)),
-    small("Active r" + (view.active_revision ?? "–") + " · Controller draft r" +
+  const singleWorker = el("input", "");
+  singleWorker.id = "single-worker-toggle";
+  singleWorker.type = "checkbox";
+  singleWorker.checked = draft.routing.single_worker_fallback === true;
+  singleWorker.disabled = !checkbox.checked;
+  singleWorker.setAttribute("aria-describedby", "single-worker-help");
+  singleWorker.onchange = () => {
+    draft.routing.single_worker_fallback = singleWorker.checked;
+    changed(); render(); document.getElementById("single-worker-toggle")?.focus();
+  };
+  const singleWorkerHelp = small("Apply this preset to the worker session. The controller needs confirmed quota for every enabled leader and a ready worker.");
+  singleWorkerHelp.id = "single-worker-help";
+  const initial = card(el("div", "between", el("h2", "", editorPreset ? "Preset policy" : "Policy draft"), button("Review changes", showDiff)),
+    editorPreset ? small("Immutable saved version · " + (dirty ? "Local edits" : "Saved locally")) :
+      small("Active r" + (view.active_revision ?? "–") + " · Controller draft r" +
       (view.draft_revision ?? "–") + (dirty ? " · Local edits" : baselineRevision ? " · Saved locally" : "")),
     el("div", "segment", roleButton("leader"), roleButton("worker")),
     el("ol", "rank-list", ranks().map(rankRow)),
     el("div", "settings stack", el("label", "", checkbox, "Enable fallback"),
+      el("div", "", el("label", "", singleWorker, "Use one worker when leaders run out of quota"), singleWorkerHelp),
       fields([["Failback", "Next safe boundary"], ["Temporary limit", "Wait"], ["Concurrency", "1 leader / 1 worker"]]),
       button("Validate mapping", () => notify("Structure valid. " +
         ["leader", "worker"].flatMap(r => draft.roles[r].models).filter(row => row.enabled).length +
@@ -348,12 +555,12 @@ function failover() {
     el("div", "toolbar", button("Simulate", () => {
       trace = simulate(); render(); document.getElementById("simulate").focus();
     }, {cls:"primary", id:"simulate"}),
-    button("Save draft", saveDraft, {disabled: !ready || !dirty || busy}),
+    !editorPreset && button("Save draft", saveDraft, {disabled: !ready || !dirty || busy}),
     button("Export JSON", () => textDialog("Export policy draft",
       "Copy this JSON to a file for manual import. The controller checks the expected draft revision.", JSON.stringify(draft, null, 2)))),
     trace && el("div", "stack", el("h3", "", trace.title),
       trace.items.map(([model, status]) => el("div", "between", el("span", "", model), pill(status)))));
-  return [initial, simulationCard];
+  return [switcher, presetPanel(), initial, simulationCard];
 }
 function providers() {
   return [line("Provider observations", pill("Fixture data", "mode")),
@@ -428,9 +635,16 @@ render();
       if (!dirty) draft = saved.policy;
       baselineRevision = saved.version;
     }
+    legacyDraft = clone(draft);
     ready = true;
   } catch {
     notify("Local draft storage is unavailable.");
+  }
+  try {
+    catalog = checkedCatalog(await readLocal(presetKey));
+    catalogReady = true;
+  } catch (error) {
+    notify("Preset catalog unavailable: " + error.message);
   }
   try {
     const cache = await readLocal(snapshotKey);

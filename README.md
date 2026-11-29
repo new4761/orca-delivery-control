@@ -2,6 +2,8 @@
 
 Orca sidebar and local controller for reviewing long-running work, policy drafts, and recovery checkpoints. The controller uses Python's standard library and a local SQLite ledger. The sidebar displays timestamps in the Mac's local time. The sidebar and delivery rehearsal use fixtures. An opt-in CLI can read live quota and resume a bounded text task in a fresh provider session.
 
+Version 0.2.0 adds named failover presets, per-session assignments, and optional single-worker fallback in the fixture controller. The live CLI adds a standalone mode pinned to one provider for read-only text tasks.
+
 ## Install the sidebar
 
 Use Orca 1.4.281 or later. Install the sidebar with:
@@ -50,6 +52,20 @@ To onboard another AI, give it the checkout location, ledger directory, and exac
 
 > Read `docs/workflow.md` from the checkout. Run `python3 -B -m delivery_control --state "<ledger directory>" handoff --goal "<goal ID>"`. Report the recorded wait, the checkpoint, and the next action. Keep the recorded delivery gates in place.
 
+## Named failover presets and fixture sessions
+
+In **Failover → Presets**, create named policies and save immutable versions. In **Failover → Sessions**, assign a version to a task from an imported controller status. The assignment is a local draft until explicitly applied using `preset-apply`. The fixture controller enforces the exact assigned version for dispatch and recovery; started tasks cannot be reassigned.
+
+### Run with one worker
+
+Enable **Use one worker when leaders run out of quota** in the preset assigned to the worker session. The fixture watchdog first tries the leader's ordered models. Once every enabled leader is confirmed exhausted and any prior leader is verified stopped, it can start or resume the highest-priority eligible worker on the same task. A quota reading for the same host, account and model or bucket must show that the worker is ready. Unknown quota, unverified stops and delivery waits hold execution. The worker keeps its existing task and authority. A leader can rejoin through the usual checkpoint and inbox recovery when capacity returns.
+
+To start a fixture with no leader, use `prepare-demo --single-worker` in a fresh state directory. Assign a preset to `preset-demo-slice:worker`, apply the assignment, then run `fixture-launch --task preset-demo-slice:worker` with that same `--state`. The session list and Overview show one worker.
+
+On either Mac, use [`live-start --provider muse --single-worker`](#resume-an-isolated-task-with-live-providers) for a standalone read-only task when Codex and Claude are unavailable. The runner checks Muse quota on that Mac and keeps the task pinned to Muse across `live-continue`. The preset switch above runs in the fixture controller. Automatic Home Chat handoff still requires a live adapter.
+
+See [the session presets guide](docs/03-SESSION-PRESETS.md) for a complete local rehearsal, version semantics, and the native integration blocker. No live Orca session assignment or live policy enforcement is implemented. The separate isolated live text-task CLI below remains unchanged.
+
 ## Resume an isolated task with live providers
 
 The command-line tools run from a checkout with Python 3.9 or later. The live runner also needs Orca and the signed-in Codex and Muse CLIs on the Mac where it runs. On another Mac, clone the repository and check out the same Git revision used for the sidebar and workflow.
@@ -60,7 +76,7 @@ cd orca-delivery-control
 python3 -B -m delivery_control --help
 ```
 
-Read the current subscription windows with `python3 -B -m delivery_control live-quota`. The runner checks the Codex account through its local app server and reads Muse quota from Orca's account tracker. An isolated Muse session also exposes typed turn failures and may report usage from the same session. Token Tracker's session traces can help investigate context use after a run.
+Read the current subscription windows with `python3 -B -m delivery_control live-quota`. The runner checks included Codex capacity and verifies the target model and reasoning effort through its local app server. It reads Muse quota from Orca's account tracker. An isolated Muse session also exposes typed turn failures and may report usage. The runner uses that usage to classify a denial only if an exhausted window matches the reset reported by Muse. Token Tracker's session traces can help investigate context use after a run.
 
 For a new task that has no other executor, put the task and starting context in two small text files and create a private state directory. The runner checks quota before launching. If Muse reports `contextOverflow`, the runner reaps the dedicated Muse process and checks Codex capacity before resuming the saved checkpoint.
 
@@ -69,6 +85,10 @@ state_dir=$(mktemp -d "${TMPDIR:-/tmp}/delivery-live.XXXXXX")
 python3 -B -m delivery_control --state "$state_dir" live-start \
   --provider muse --task-file task.txt --checkpoint-file checkpoint.txt
 ```
+
+Add `--single-worker` to keep this standalone task on the chosen provider. Confirmed quota exhaustion leaves the checkpoint waiting on that provider's reset. A context overflow leaves the checkpoint waiting for a fresh run with a smaller input.
+
+For a disposable Muse check, `live-start --provider muse --probe-muse` permits one primary Muse attempt when Orca's account tracker has no quota reading. A known limit still follows the selected policy. If Muse rejects the attempt and the quota window is unknown, the runner holds the checkpoint without starting Codex. If the denial includes a reset time and quota is still unknown afterward, the same checkpoint can make one more Muse attempt. The probe never applies to a fallback or repeats an ambiguous launch.
 
 For an existing task, confirm that the source executor has stopped and save its last safe checkpoint. Use a fresh private state directory dedicated to that continuation.
 
@@ -79,11 +99,15 @@ python3 -B -m delivery_control --state "$state_dir" live-resume \
   --task-file task.txt --checkpoint-file checkpoint.txt
 ```
 
-For context exhaustion, recovery from Muse checks higher-priority Codex first. The default on a five-hour limit is to wait. The weekly default is to fail over if the other provider is confirmed ready. When both windows are exhausted, the weekly limit controls. Pass `--five-hour failover` or `--weekly wait` to change the policy for this continuation. An unknown window or an ambiguous launch holds for review. Re-running the same command in the same state directory resumes a recorded wait or returns the prior result.
+For Muse context exhaustion, recovery waits for higher-priority Codex to report ready. The default on a five-hour limit is to wait. The weekly default is to fail over if the other provider is confirmed ready. When both windows are exhausted, the weekly limit controls. Pass `--five-hour failover` or `--weekly wait` to change the policy for this continuation. An unknown window or an ambiguous launch holds for review. Re-running the same command in the same state directory resumes a recorded wait or returns the prior result.
 
-The live CLI handles read-only text tasks with GPT-6.1 Terra and Muse Spark 1.3. Supply the last safe checkpoint to either command. Use `live-resume` with `--source-stopped` for a source the runner did not start. A waiting invocation can be polled by an approved caller using the same command and private state directory. Existing Orca bot chats and automations do not invoke these commands.
+The live CLI handles read-only text tasks with GPT-6.1 Terra and Muse Spark 1.3. Supply the last safe checkpoint to either command. Use `live-resume` with `--source-stopped` for a source the runner did not start. Pass `--watch-seconds <n>` to watch a quota wait with a known reset and recheck availability before resuming. The watch also checks a permitted fallback while it is unavailable. Existing Orca bot chats and automations do not invoke these commands.
+
+The runner saves the task, checkpoint, routing policy, and source dispatch in its private ledger before checking quota. Use `python3 -B -m delivery_control --state "$state_dir" live-continue` to resume it in a fresh process, with optional `--watch-seconds <n>`. Supply the original inputs once to continue an older ledger. Keep credentials and other secrets out of the task and checkpoint files.
 
 For a supervised task on this Mac, use `live-orca-check --dispatch <id> --from-provider muse` to verify the exact source exited and its resources were released. Then use `--orca-dispatch <id>` in place of `--source-stopped`. The runner rechecks exit and task history before launching. Supply the diagnosed reason and last safe checkpoint. The result is an isolated continuation. Orca task ownership stays with the orchestration runtime.
+
+Orca also provides a manual same-task retry through `orchestration worker-start --retry-of`. It uses the original task specification, so a task intended for this route needs a checkpoint reference in its original specification. The CLI verifies worker exit, but the retained Muse worker archive must also establish the failure reason before that retry can be automated. An automation `--precheck` can skip scheduled runs. It provides no checkpoint or replay, and Run Now bypasses it.
 
 ## Build and verify
 

@@ -49,7 +49,8 @@ def build_handoff(view, goal_id):
         "wait": view["wait"],
         "execution_slots": [
             {key: row[key] for key in ("role", "bot", "task", "dispatch", "epoch", "model", "state",
-                                       "worktree", "branch", "policy_revision", "checkpoint_id")}
+                                       "worktree", "branch", "policy_revision", "checkpoint_id", "preset_binding",
+                                       "preset_state", "preset_reason")}
             for row in view["slots"]
         ],
         "held_contexts": [

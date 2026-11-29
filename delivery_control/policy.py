@@ -42,11 +42,12 @@ def validate(policy, *, require_mappings=False):
     mark_error(type(policy["revision"]) is not int or policy["revision"] < 1, "Invalid policy revision")
     mark_error(not isinstance(policy["description"], str), "Invalid policy description")
     routing = policy["routing"]
-    mark_error(not isinstance(routing, dict) or set(routing) != set(BASELINE["routing"]),
+    required_routing = set(BASELINE["routing"]) - {"single_worker_fallback"}
+    mark_error(not isinstance(routing, dict) or not required_routing <= set(routing) <= set(BASELINE["routing"]),
                "Routing fields must match schema 1")
     for key, expected in BASELINE["routing"].items():
-        if key == "fallback_enabled":
-            mark_error(type(routing[key]) is not bool, "Invalid fallback flag")
+        if key in ("fallback_enabled", "single_worker_fallback"):
+            mark_error(type(routing.get(key, expected)) is not bool, f"Invalid {key} flag")
         else:
             mark_error(canonical(routing[key]) != canonical(expected), f"Unsupported routing option: {key}")
     roles = policy["roles"]

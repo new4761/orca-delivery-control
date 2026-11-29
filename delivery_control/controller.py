@@ -113,11 +113,13 @@ class Controller(Execution):
             need(task["active"] and task["role"] == "worker" and task["assignee"] != "ISUB",
                  "Release was already assigned")
             release_id = goal["slice"] + ":release"
+            self.session_policy(task["id"], worker)
             self.db.execute("UPDATE task SET active=0 WHERE id=?", (task["id"],))
             self.db.execute("UPDATE dispatch SET state='settled' WHERE id=?", (worker_id,))
             self.db.execute("INSERT INTO task(id,goal_id,slice,role,assignee,worktree,branch,environment)"
                             " VALUES(?,?,?,'worker','ISUB',?,?,?)",
                             (release_id, goal["id"], goal["slice"], task["worktree"], task["branch"], task["environment"]))
+            self.inherit_preset(task["id"], release_id, worker)
             self.db.execute("UPDATE reservation SET task_id=? WHERE task_id=?", (release_id, task["id"]))
             self.audit("release_slot_assigned", release_id, bot="ISUB", handoff=worker_id)
         return self.launch(release_id)
@@ -128,11 +130,14 @@ class Controller(Execution):
     def authority(self, dispatch_id, goal):
         record = self.dispatch(dispatch_id)
         need(record and record["state"] == "live" and goal["status"] == "WORKING" and not goal["paused"]
-             and not self.gate_wait() and self.live_leader(), "No runnable delivery authority")
+             and not self.gate_wait(), "No runnable delivery authority")
         need(not self.clock_due(record, self.clock()), "Execution context needs handoff")
         task = self.task(record["task_id"])
         need(task["active"] and task["goal_id"] == goal["id"] and task["slice"] == goal["slice"],
              "Stale or unrelated execution epoch")
+        policy = self.session_policy(task["id"], record)["body"]
+        mode = self.worker_mode(task, policy, self.fx.read_observations) if task["role"] == "worker" else self.live_leader()
+        need(mode, "No runnable delivery authority")
         return task
 
     def validate_action(self, goal, task, kind, target, args):

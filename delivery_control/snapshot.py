@@ -8,6 +8,7 @@ import stat
 from .execution import TERMINAL
 from .policy import ROLES, route
 from .store import Hold
+from .presets import pin, resolve
 
 
 def utc(seconds):
@@ -36,6 +37,8 @@ def snapshot(conn):
         found = rows(sql, *args)
         return found[0] if found else None
 
+    schema = conn.execute("PRAGMA user_version").fetchone()[0]
+    identity = one("SELECT id FROM ledger_identity") if schema == 2 else None
     versions = {row["name"]: row["value"] for row in rows("SELECT name,value FROM pointer")}
     active = one("SELECT body FROM policy WHERE revision=?", versions.get("active"))
     policy = json.loads(active["body"]) if active else None
@@ -76,8 +79,29 @@ def snapshot(conn):
                      row["dispatch"])
         change = json.loads(change["detail"]) if change else {}
         row["last_switch"] = change.get("reason")
-        row["next_eligible"] = route(policy, row["role"], observations_for_routing, latest)["selected"] if (
-            policy and latest is not None) else None
+        row["launch_mode"] = change.get("mode")
+        row["next_eligible"] = None
+        row["preset_binding"] = None
+        row["preset_state"] = "held"
+        row["preset_reason"] = "Legacy ledger needs migration" if schema != 2 else None
+        if schema == 2:
+            try:
+                pinned = resolve(conn, row["task"])
+                row["preset_binding"] = dict(pin(pinned), name=pinned["name"])
+                if row["dispatch"] and row["policy_revision"] != pinned["policy_revision"]:
+                    raise Hold("Dispatch and session preset versions differ")
+                if row["dispatch"]:
+                    selected = next((m for m in pinned["body"]["roles"][row["role"]]["models"]
+                                     if m["alias"] == row["model"]), None)
+                    if not selected or not selected["enabled"] or selected != binding:
+                        raise Hold("Dispatch model is not authorized by pinned preset")
+                if row["dispatch"] and (not receipt or row["state"] in ("pending", "unknown")):
+                    raise Hold("Dispatch receipt unresolved")
+                row["preset_state"] = "fixture_verified" if row["dispatch"] else "fixture_configured"
+                if latest is not None:
+                    row["next_eligible"] = route(pinned["body"], row["role"], observations_for_routing, latest)["selected"]
+            except Hold as exc:
+                row["preset_reason"] = str(exc)
         row["provider"] = binding.get("provider_hint")
         row["effort"] = binding.get("effort")
         row["effective"] = receipt.get("model")
@@ -108,6 +132,7 @@ def snapshot(conn):
     dispatches = rows("SELECT id,task_id,epoch,state FROM dispatch"
                       " WHERE state IN ('pending','unknown','fence_pending') ORDER BY rowid")
     return dict(schema_version=1, source="fixture", mode="dry_run",
+                ledger_id=identity["id"] if identity else None,
                 observed_at=utc(latest) if latest is not None else None, observed_ts=latest,
                 goal=goal, wait=wait, evidence_count=event_count, slots=slots,
                 active_revision=versions.get("active"), draft_revision=versions.get("draft"), active_order=active_order,

@@ -19,7 +19,7 @@ class MuseCodexRecoveryTests(unittest.TestCase):
             adapters.mark_ready(policy, clock())
             dc.admit(adapters.owner, "goal", "item", "fixture repo", ["accepted"])
             dc.prepare_slice(adapters.owner, "slice", "draft", "worker", "fixture/worktree",
-                             "fixture-branch", "fixture-env")
+                             "fixture-branch", "fixture-env", preset_assignments={"leader": ("fixture-default", 1), "worker": ("fixture-default", 1)})
             leader = dc.launch("slice:leader")
             codex = dc.launch("slice:worker")
             self.assertEqual(codex["binding"]["provider_hint"], "codex")

@@ -20,8 +20,7 @@ def read(*args):
     raise Hold("Local Orca did not return a verified worker record")
 
 
-def verify(dispatch_id, provider):
-    source, runtime = read("worker-show", "--dispatch", dispatch_id)
+def verify_exit(source, dispatch_id, provider):
     dispatch = source.get("dispatch") or {}
     worker = source.get("worker") or {}
     observation = source.get("observation") or {}
@@ -40,6 +39,12 @@ def verify(dispatch_id, provider):
             or resource.get("ownerDispatchId") != dispatch_id or resource.get("ownershipState") != "released"
             or resource.get("releaseState") != "released"):
         raise Hold("Orca has not proved the exact worker exited and released its resources")
+    return run_id, task_id
+
+
+def verify(dispatch_id, provider):
+    source, runtime = read("worker-show", "--dispatch", dispatch_id)
+    run_id, task_id = verify_exit(source, dispatch_id, provider)
 
     tasks, task_runtime = read("task-list", "--run", run_id, "--status", "failed")
     if task_runtime != runtime or not any(task.get("id") == task_id and task.get("run_id") == run_id

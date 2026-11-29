@@ -139,6 +139,10 @@
         "fallback_enabled": {
           "type": "boolean"
         },
+        "single_worker_fallback": {
+          "type": "boolean",
+          "default": false
+        },
         "parallel_fallback": {
           "const": false
         },

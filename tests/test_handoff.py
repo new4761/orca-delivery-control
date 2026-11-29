@@ -72,7 +72,7 @@ class HandoffTests(unittest.TestCase):
                 dc.install_policy(policy)
                 adapters.mark_ready(policy, clock())
                 dc.admit(adapters.owner, GOAL, "fixture-item", "fixture scope", ["done"])
-                dc.prepare_slice(adapters.owner, "slice", "draft", "ID", "tree", "branch", "env")
+                dc.prepare_slice(adapters.owner, "slice", "draft", "ID", "tree", "branch", "env", preset_assignments={"leader": ("fixture-default", 1), "worker": ("fixture-default", 1)})
                 adapters.lose_start = True
                 first = dc.launch("slice:leader")
                 dc.cancel(adapters.owner)

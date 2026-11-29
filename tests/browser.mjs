@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
@@ -54,7 +54,7 @@ async function killWatchdog(process) {
 }
 
 try {
-  for (const width of [360, 500]) {
+  for (const width of [360, 500, 768, 1280]) {
     for (const colorScheme of ["light", "dark"]) {
       const context = await chrome.newContext({viewport:{width,height:870}, colorScheme});
       const page = await context.newPage();
@@ -216,6 +216,111 @@ try {
   }
   await context.close();
   console.log("U04 watchdog survives panel close, SIGKILL preserves disconnected observation and draft");
+
+  // Per-session presets must drive the real fixture dispatch, not only a UI mapping.
+  const presetState = await mkdtemp(join(tmpdir(), "delivery-preset-browser-"));
+  const presetContext = await chrome.newContext({viewport:{width:360,height:870},colorScheme:"dark"});
+  try {
+    const fixture = JSON.parse(controller(presetState, "prepare-demo"));
+    const panel = await presetContext.newPage();
+    const errors = [];
+    panel.on("pageerror", e => errors.push(e.message));
+    await panel.goto(url.href);
+    async function importStatus(data) {
+      await panel.getByRole("navigation").getByRole("button", {name:"Overview",exact:true}).click();
+      await panel.getByRole("button", {name:"Import status",exact:true}).click();
+      await panel.getByLabel("Snapshot JSON").fill(JSON.stringify(data));
+      await panel.getByRole("button", {name:"Read snapshot"}).click();
+      await panel.getByText("Disconnected", {exact:false}).waitFor();
+      await panel.getByRole("navigation").getByRole("button", {name:"Failover",exact:true}).click();
+    }
+    await importStatus(fixture);
+    await panel.getByRole("button", {name:"Move Sol 6.2 up"}).click();
+    await panel.getByRole("button", {name:"Save draft",exact:true}).click();
+    await panel.getByRole("status").getByText("Policy draft saved locally.").waitFor();
+    const legacy = await panel.evaluate(() => localStorage.getItem("delivery-control-draft-v1"));
+    async function createPreset(name) {
+      await panel.getByRole("button", {name:"New preset",exact:true}).click();
+      await panel.getByLabel("Preset name").fill(name);
+      await panel.getByRole("dialog").getByRole("button", {name:"Create preset",exact:true}).click();
+      await panel.getByRole("status").getByText("Named preset saved", {exact:false}).waitFor();
+      return panel.getByLabel("Preset editor").inputValue();
+    }
+    const planning = await createPreset("Planning / Sol first");
+    const implementation = await createPreset("Build / Muse first");
+    await panel.getByRole("button", {name:"Worker",exact:true}).click();
+    await panel.getByRole("button", {name:"Move Muse Spark 1.3 up"}).click();
+    const fallback = panel.getByRole("checkbox", {name:"Use one worker when leaders run out of quota"});
+    assert.equal(await fallback.isChecked(), false);
+    await fallback.focus();
+    await panel.keyboard.press("Space");
+    assert.equal(await fallback.isChecked(), true);
+    assert.equal(await panel.evaluate(() => document.activeElement.id), "single-worker-toggle");
+    await panel.getByRole("button", {name:"Save preset version"}).click();
+    await panel.getByRole("status").getByText("Preset version saved.", {exact:false}).waitFor();
+    assert.equal(await panel.evaluate(() => localStorage.getItem("delivery-control-draft-v1")), legacy);
+    await panel.getByRole("button", {name:"Sessions",exact:true}).click();
+    const leader = fixture.slots.find(s => s.role === "leader").task;
+    const worker = fixture.slots.find(s => s.role === "worker").task;
+    async function assign(task,preset) {
+      await panel.getByLabel("Fixture session").selectOption(task);
+      await panel.getByLabel("Assign preset").selectOption(preset);
+      await panel.getByRole("button", {name:"Save assignment",exact:true}).click();
+      await panel.getByRole("status").getByText("Assignment saved locally.", {exact:false}).waitFor();
+      await panel.getByRole("button", {name:"Export assignment JSON"}).click();
+      const bundle = JSON.parse(await panel.getByRole("dialog").locator("textarea").inputValue());
+      await panel.getByRole("dialog").getByRole("button", {name:"Done"}).click();
+      const file = join(presetState, task.replaceAll(":","-")+".json");
+      await writeFile(file, JSON.stringify(bundle));
+      const receipt = JSON.parse(controller(presetState, "preset-apply", file));
+      return {bundle,receipt};
+    }
+    const a = await assign(leader, planning);
+    const b = await assign(worker, implementation);
+    assert.equal(a.bundle.preset.version,1);
+    assert.equal(b.bundle.preset.version,2);
+    assert.equal(b.bundle.preset.policy.routing.single_worker_fallback, true);
+    await panel.reload();
+    await panel.getByRole("navigation").getByRole("button", {name:"Failover",exact:true}).click();
+    await panel.getByLabel("Preset editor").selectOption(implementation);
+    await panel.getByRole("button", {name:"Worker",exact:true}).click();
+    assert.equal(await fallback.isChecked(), true);
+    assert.equal(await panel.locator(".rank .model").first().textContent(),"Muse Spark 1.3");
+    await panel.getByRole("button", {name:"Sessions",exact:true}).click();
+    await panel.getByLabel("Fixture session").selectOption(worker);
+    await panel.getByRole("button", {name:"Export assignment JSON"}).waitFor();
+    const lead = JSON.parse(controller(presetState, "fixture-launch", "--task", leader)).dispatch;
+    const work = JSON.parse(controller(presetState, "fixture-launch", "--task", worker)).dispatch;
+    assert.equal(lead.model, "Sol 6.2");
+    assert.equal(work.model, "Muse Spark 1.3");
+    assert.equal(lead.policy_revision,a.receipt.binding.policy_revision);
+    assert.equal(work.policy_revision,b.receipt.binding.policy_revision);
+    await importStatus(JSON.parse(controller(presetState, "status","--json")));
+    await panel.getByLabel("Fixture session").selectOption(worker);
+    assert.equal(await panel.getByRole("button",{name:"Save assignment",exact:true}).isEnabled(),false);
+    assert.equal(await panel.getByLabel("Assign preset").isEnabled(),false);
+    assert.equal(await panel.getByText("Fixture verified",{exact:true}).count(),2);
+    assert.equal(await panel.evaluate(() => localStorage.getItem("delivery-control-draft-v1")),legacy);
+    await panel.screenshot({path:fileURLToPath(new URL("sessions-preset-360-dark.png",output)),fullPage:true});
+    assert.equal(await panel.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);
+    assert.deepEqual(errors,[]);
+    console.log("U06 named presets, immutable versions, UI export to controller, distinct dispatches, restart, pin lock");
+    const singleState = await mkdtemp(join(tmpdir(), "delivery-solo-browser-"));
+    try {
+      const solo = JSON.parse(controller(singleState, "prepare-demo", "--single-worker"));
+      assert.deepEqual(solo.slots.map(slot => slot.role), ["worker"]);
+      await importStatus(solo);
+      await panel.getByRole("navigation").getByRole("button", {name:"Overview",exact:true}).click();
+      await panel.getByText("Single worker", {exact:true}).waitFor();
+      assert.equal(await panel.getByRole("heading", {name:"Leader",exact:true}).count(), 0);
+      await panel.screenshot({path:fileURLToPath(new URL("single-worker-360-dark.png",output)),fullPage:true});
+    } finally {
+      await rm(singleState,{recursive:true, force:true});
+    }
+  } finally {
+    await presetContext.close();
+    await rm(presetState,{recursive:true,force:true});
+  }
 } finally {
   await chrome.close();
 }

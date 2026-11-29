@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import sqlite3
 import stat
+import uuid
 
 
 class Hold(RuntimeError):
@@ -42,7 +43,31 @@ class Store:
             if version == 0:
                 schema = Path(__file__).with_name("001-ledger.sql").read_text()
                 self.db.executescript("BEGIN IMMEDIATE;\n" + schema + "\nPRAGMA user_version=1; COMMIT;")
-            elif version != 1:
+                version = 1
+            if version == 1:
+                schema = Path(__file__).with_name("002-presets.sql").read_text()
+                # v1 has one global policy. Preserve existing dispatch pins, not the
+                # current global pointer, when migrating an already-started task.
+                self.db.executescript("BEGIN IMMEDIATE;\n" + schema)
+                try:
+                    self.db.execute("INSERT INTO ledger_identity VALUES(?)", (uuid.uuid4().hex,))
+                    active = self.one("SELECT value FROM pointer WHERE name='active'")
+                    if active:
+                        revision = active["value"]
+                        self.db.execute("INSERT INTO preset VALUES('fixture-default','Default fixture','default fixture',?,0)",
+                                        (revision,))
+                        self.db.execute("INSERT INTO preset_version SELECT 'fixture-default',revision,revision"
+                                        " FROM policy WHERE approved_at IS NOT NULL")
+                        self.db.execute("INSERT INTO session_binding SELECT t.id,'fixture-default',d.policy_revision,p.hash"
+                                        " FROM task t JOIN dispatch d ON d.id=(SELECT x.id FROM dispatch x"
+                                        " WHERE x.task_id=t.id ORDER BY x.epoch DESC LIMIT 1)"
+                                        " JOIN policy p ON p.revision=d.policy_revision")
+                    self.db.execute("PRAGMA user_version=2")
+                    self.db.commit()
+                except BaseException:
+                    self.db.rollback()
+                    raise
+            elif version != 2:
                 raise Hold("Unsupported fixture ledger version")
         except BlockingIOError as exc:
             self.close()

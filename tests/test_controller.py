@@ -21,7 +21,7 @@ class LedgerTests(unittest.TestCase):
         self.adapters.mark_ready(self.policy, self.clock())
         self.dc.admit(self.adapters.owner, "goal-1", "item-1", "fixture repo", ["fixture accepted"])
         self.dc.prepare_slice(self.adapters.owner, "slice-1", "draft issue", "worker-bot",
-                              "fixture/worktree", "fixture-branch", "fixture-env")
+                              "fixture/worktree", "fixture-branch", "fixture-env", preset_assignments={"leader": ("fixture-default", 1), "worker": ("fixture-default", 1)})
         self.leader = "slice-1:leader"
         self.worker = "slice-1:worker"
 
@@ -324,6 +324,10 @@ class LedgerTests(unittest.TestCase):
         self.dc.pause(self.adapters.owner, True)
         self.assertEqual(self.dc.launch(self.worker)["status"], "NO_WORK")
         self.dc.pause(self.adapters.owner, False)
+        from delivery_control.presets import pin
+        self.assertEqual(self.dc.session_policy(self.worker)["policy_revision"], 1)
+        self.dc.assign_preset(self.adapters.owner, self.worker, "fixture-default", saved["revision"],
+                              expected=pin(self.dc.session_policy(self.worker)))
         self.assertEqual(self.dc.launch(self.worker)["policy_revision"], saved["revision"])
 
     def test_P33_persisted_backoff_and_one_process_lock(self):

@@ -4,6 +4,7 @@ import json
 from .fakes import FixtureAdapters
 from .policy import bind_fixture, canonical, digest, route, routing_observations, signal_for, valid_observation, validate
 from .store import Hold, Store
+from .presets import Presets, DEFAULT_PRESET
 
 TERMINAL = ("CANCELLED", "COMPLETED")
 OPEN = ("pending", "unknown", "live", "fence_pending", "suspended")
@@ -28,7 +29,7 @@ def nonblank(value):
     return isinstance(value, str) and bool(value.strip())
 
 
-class Execution:
+class Execution(Presets):
     def __init__(self, directory, adapters, clock):
         if type(adapters) is not FixtureAdapters:
             raise Hold("Only the in-memory fixture adapters are available")
@@ -76,7 +77,8 @@ class Execution:
                             (goal_id, item, scope, canonical(done_means), self.fx.item_version))
             self.audit("goal_admitted", goal_id)
 
-    def prepare_slice(self, owner, slice_id, issue, worker, worktree, branch, environment):
+    def prepare_slice(self, owner, slice_id, issue, worker, worktree, branch, environment, *,
+                      preset_assignments=None, single_worker=False):
         self.require_owner(owner)
         need(all(nonblank(v) for v in (slice_id, issue, worker, worktree, branch, environment)),
              "Slice needs issue linkage, worker and reserved resources")
@@ -85,9 +87,11 @@ class Execution:
             goal = self.goal(active=True)
             need(goal["phase"] == "GOAL_ACCEPTED", "One authorized slice per fixture goal")
             self.db.execute("UPDATE goal SET slice=?,phase='IMPLEMENTATION'", (slice_id,))
+            slots = [("worker", worker, worktree, branch)]
+            if not single_worker:
+                slots.insert(0, ("leader", "ISUS", worktree + ":leader", branch + ":leader"))
             tasks = [(slice_id + ":" + role, goal["id"], slice_id, role, who, tree, ref, environment)
-                     for role, who, tree, ref in (("leader", "ISUS", worktree + ":leader", branch + ":leader"),
-                                                  ("worker", worker, worktree, branch))]
+                     for role, who, tree, ref in slots]
             self.db.executemany("INSERT INTO task(id,goal_id,slice,role,assignee,worktree,branch,environment)"
                                 " VALUES(?,?,?,?,?,?,?,?)", tasks)
             for task in tasks:
@@ -95,7 +99,12 @@ class Execution:
                     self.db.execute("INSERT INTO reservation VALUES(?,?,?)", (kind+":"+value, goal["id"], task[0]))
             for kind, value in (("issue", issue), ("repo", goal["scope"]), ("environment", environment)):
                 self.db.execute("INSERT INTO reservation VALUES(?,?,NULL)", (kind+":"+value, goal["id"]))
-            self.audit("slice_prepared", slice_id, issue=issue)
+            if preset_assignments is not None:
+                need(isinstance(preset_assignments, dict) and set(preset_assignments) == {slot[0] for slot in slots},
+                     "Explicit assignments must identify all prepared sessions")
+                for role, (preset_id, version) in preset_assignments.items():
+                    self._assign_preset(slice_id + ":" + role, preset_id, version, None)
+            self.audit("slice_prepared", slice_id, issue=issue, mode="single_worker" if single_worker else "paired")
 
     def pointer(self, name):
         row = self.store.one("SELECT value FROM pointer WHERE name=?", name)
@@ -119,13 +128,15 @@ class Execution:
                             (canonical(policy), digest(policy), self.clock()))
             self.point("active", 1)
             self.point("draft", 1)
+            self.db.execute("INSERT INTO preset VALUES(?, 'Default fixture', 'default fixture',1,0)", (DEFAULT_PRESET,))
+            self.db.execute("INSERT INTO preset_version VALUES(?,1,1)", (DEFAULT_PRESET,))
 
     def save_draft(self, candidate, expected_revision):
         validate(candidate)
         with self.store.transaction():
             revision = self.pointer("draft")
             need(type(expected_revision) is int and revision == expected_revision, "Draft revision conflict")
-            saved = dict(candidate, revision=revision + 1)
+            saved = dict(candidate, revision=self.next_policy_revision())
             self.db.execute("INSERT INTO policy VALUES(?,?,?,NULL)",
                             (saved["revision"], canonical(saved), digest(saved)))
             self.point("draft", saved["revision"])
@@ -147,6 +158,8 @@ class Execution:
                  "Only canonical fixture bindings can be activated")
             self.db.execute("UPDATE policy SET approved_at=? WHERE revision=?", (self.clock(), revision))
             self.point("active", revision)
+            self.db.execute("INSERT INTO preset_version VALUES(?,?,?)", (DEFAULT_PRESET, revision, revision))
+            self.db.execute("UPDATE preset SET latest_version=? WHERE id=?", (revision, DEFAULT_PRESET))
             self.audit("fixture_policy_activated", str(revision), approved_draft=draft_hash)
             return self.policy(revision)
 
@@ -194,7 +207,14 @@ class Execution:
     def release_wait(self, wait):
         self.db.execute("UPDATE wait SET active=0 WHERE id=?", (wait["id"],))
         self.db.execute("UPDATE goal SET status='WORKING'")
-        self.db.execute("UPDATE dispatch SET state='live' WHERE state='suspended'")
+        for record in self.store.rows("SELECT id FROM dispatch WHERE state='suspended'"):
+            dispatch = self.dispatch(record["id"])
+            try:
+                self.session_policy(dispatch["task_id"], dispatch)
+            except Hold as exc:
+                self.audit("session_binding_held", dispatch["task_id"], reason=str(exc))
+                continue
+            self.db.execute("UPDATE dispatch SET state='live' WHERE id=?", (dispatch["id"],))
 
     def clear_owner_wait(self, owner, target):
         self.require_owner(owner)
@@ -232,7 +252,13 @@ class Execution:
     def live_leader(self):
         record = self.store.one("SELECT d.* FROM dispatch d JOIN task t ON t.id=d.task_id"
                                 " WHERE t.role='leader' AND t.active=1 AND d.state='live'")
-        return record if record and not self.clock_due(record, self.clock()) else None
+        if record and not self.clock_due(record, self.clock()):
+            try:
+                self.session_policy(record["task_id"], self.dispatch(record["id"]))
+                return record
+            except Hold:
+                pass
+        return None
 
     def execution_allowed(self, goal):
         return (goal and goal["status"] == "WORKING" and not goal["paused"] and not self.gate_wait()
@@ -240,8 +266,40 @@ class Execution:
 
     def runnable(self, goal, task, last):
         return (self.execution_allowed(goal) and task and task["active"]
-                and (not last or last["state"] not in OPEN)
-                and (task["role"] == "leader" or self.live_leader()))
+                and (not last or last["state"] not in OPEN))
+
+    def worker_mode(self, task, policy, observations):
+        leader = self.store.one("SELECT id FROM task WHERE goal_id=? AND role='leader' AND active=1", task["goal_id"])
+        if not leader:
+            return "single_worker"
+        if self.live_leader():
+            return "paired"
+        routing = policy["routing"]
+        if not (routing["fallback_enabled"] and routing.get("single_worker_fallback", False)):
+            return None
+        last = self.last_dispatch(leader["id"])
+        if last:
+            continuation = self.continuation_for(last["id"])
+            if last["state"] != "fenced" or not continuation or continuation["cause"] != "quota":
+                return None
+        try:
+            pinned = self.session_policy(leader["id"], last)["body"]
+        except Hold:
+            return None
+        decision = route(pinned, "leader", observations(), self.clock())
+        signals = {row["signal"] for row in decision["trace"]} - {"disabled"}
+        if decision["status"] == "WAIT_ALL_UNAVAILABLE" and signals == {"exhausted"}:
+            return "single_worker_fallback"
+        return None
+
+    def launch_detail(self, dispatch_id):
+        event = decoded(self.store.one("SELECT detail FROM history WHERE event='launch_intent' AND target=?",
+                                       dispatch_id))
+        return event["detail"] if event else {}
+
+    def worker_started(self, goal_id):
+        return self.store.one("SELECT d.id FROM dispatch d JOIN task t ON t.id=d.task_id"
+                              " WHERE t.goal_id=? AND t.role='worker' LIMIT 1", goal_id) is not None
 
     def store_observations(self, observations):
         for item in observations:
@@ -250,20 +308,31 @@ class Execution:
                                 (digest(item), canonical(item), item["observed"], item["expires"]))
 
     def advance_quota_failover(self, observations):
-        policy = self.policy()
-        if not policy or not policy["body"]["routing"]["fallback_enabled"]:
-            return
         signals = routing_observations(observations, self.clock())
-        for task in self.store.rows("SELECT id FROM task WHERE active=1 ORDER BY role,id"):
+        for task in self.store.rows("SELECT id,role,goal_id FROM task WHERE active=1 ORDER BY role,id"):
             if not self.execution_allowed(self.goal()):
                 return
             record = self.last_dispatch(task["id"])
             if not record:
+                if task["role"] == "worker":
+                    self.launch(task["id"], observations=observations, quota_fallback_only=True)
+                elif self.worker_started(task["goal_id"]):
+                    # An explicit solo slice has no leader task. In a paired slice this
+                    # path restores the first leader after the worker started on quota fallback.
+                    self.launch(task["id"], observations=observations)
+                continue
+            try:
+                policy = self.session_policy(task["id"], record)
+            except Hold:
+                continue
+            if not policy["body"]["routing"]["fallback_enabled"]:
                 continue
             if record["state"] == "unknown":
                 previous = self.dispatch(f"{task['id']}:{record['epoch']-1}")
                 continuation = self.continuation_for(previous["id"]) if previous else None
-                if continuation and continuation["cause"] == "quota" and self.fx.owns_context(previous):
+                if (self.launch_detail(record["id"]).get("mode") == "single_worker_fallback"
+                        or task["role"] == "leader" and not previous and self.worker_started(task["goal_id"])
+                        or continuation and continuation["cause"] == "quota" and self.fx.owns_context(previous)):
                     self.reconcile_launch(record["id"])
                 continue
             if not self.fx.owns_context(record):
@@ -275,12 +344,27 @@ class Execution:
                     and self.fence(record["id"])):
                 self.launch(task["id"], observations=observations)
 
-    def launch(self, task_id, *, observations=None):
+    def launch(self, task_id, *, observations=None, quota_fallback_only=False):
         no_work = dict(status="NO_WORK", selected=None)
+
+        def read_observations():
+            nonlocal observations
+            if observations is None:
+                observations = self.fx.read_observations()
+                self.store_observations(observations)
+            return observations
+
         with self.store.transaction():
             goal, task, last = self.goal(), self.task(task_id), self.last_dispatch(task_id)
             if not self.runnable(goal, task, last):
                 return no_work
+            try:
+                current = self.session_policy(task_id, last)
+            except Hold as exc:
+                if quota_fallback_only:
+                    return no_work
+                self.audit("session_binding_held", task_id, reason=str(exc))
+                return dict(status="HELD", selected=None, reason=str(exc))
             quota_wait = self.store.one(
                 "SELECT * FROM wait WHERE kind='quota' AND target=? AND active=1", task_id)
             if (observations is None and quota_wait and quota_wait["next_due"] is not None
@@ -292,30 +376,29 @@ class Execution:
             if continuation and continuation["cause"] in ("context", "deadline", "early"):
                 self.audit("manual_clear_required", task_id)
                 return dict(status="HELD", selected=None, reason="verified_manual_clear_required")
-            if task["role"] == "leader" and last and not self.adopt(task_id):
-                self.audit("inbox_adoption_held", task_id)
+            mode = self.worker_mode(task, current["body"], read_observations) if task["role"] == "worker" else "paired"
+            if not mode or quota_fallback_only and mode != "single_worker_fallback":
                 return no_work
-            current = self.policy()
-            need(current, "Fixture policy is missing")
-            if observations is None:
-                observations = self.fx.read_observations()
-                self.store_observations(observations)
-            decision = route(current["body"], task["role"], observations, self.clock())
+            decision = route(current["body"], task["role"], read_observations(), self.clock())
             if decision["status"] != "SELECTED":
                 if not quota_wait or (quota_wait["reason"], quota_wait["next_due"]) != (
                         decision["status"], decision["next_due"]):
                     self.add_wait(goal, "quota", task_id, decision["status"], decision["next_due"])
                     self.audit("route_held", task_id, trace=decision["trace"], next_due=decision["next_due"])
                 return decision
+            if task["role"] == "leader" and (last or self.worker_started(goal["id"])) and not self.adopt(task_id):
+                self.audit("inbox_adoption_held", task_id)
+                return no_work
             self.db.execute("UPDATE wait SET active=0 WHERE active=1 AND kind='quota' AND target=?", (task_id,))
             binding = next(row for row in current["body"]["roles"][task["role"]]["models"]
                            if row["alias"] == decision["selected"])
-            intent = self.insert_dispatch(task, binding, current["revision"], 1 if not last else last["epoch"]+1)
+            intent = self.insert_dispatch(task, binding, current["policy_revision"], 1 if not last else last["epoch"]+1)
             resume = self.continuation(continuation["id"]) if continuation else None
             self.audit("launch_intent", intent["id"], role=task["role"], bot=task["assignee"],
                        model=intent["model"], previous=last["model"] if last else None, trace=decision["trace"],
                        task=task_id, host=binding["host_ref"], reason=continuation["cause"] if continuation else "initial",
-                       resume_checkpoint=resume["checkpoint_id"] if resume else None)
+                       resume_checkpoint=resume["checkpoint_id"] if resume else None,
+                       preset=current["preset_id"], version=str(current["version"]), mode=mode)
         try:
             receipt = self.fx.start(intent, binding, resume=resume)
         except TimeoutError:
@@ -342,14 +425,17 @@ class Execution:
             expected = dict(dispatch=dispatch_id, task=record["task_id"], epoch=record["epoch"],
                             model=binding["provider_model_id"], provider=binding["provider_hint"],
                             effort=binding["effort"], account=binding["account_ref"], host=binding["host_ref"],
-                            worktree=record["worktree"])
-            intent = decoded(self.store.one("SELECT detail FROM history WHERE event='launch_intent' AND target=?",
-                                            dispatch_id))
-            checkpoint = intent["detail"].get("resume_checkpoint") if intent else None
+                            worktree=record["worktree"], policy_revision=record["policy_revision"])
+            checkpoint = self.launch_detail(dispatch_id).get("resume_checkpoint")
             if checkpoint:
                 expected["resume_checkpoint"] = checkpoint
             context = receipt.get("context") if isinstance(receipt, dict) else None
-            verified = (goal and goal["status"] not in TERMINAL and not goal["paused"] and not self.gate_wait()
+            try:
+                self.session_policy(record["task_id"], record)
+                valid_pin = True
+            except Hold:
+                valid_pin = False
+            verified = (valid_pin and goal and goal["status"] not in TERMINAL and not goal["paused"] and not self.gate_wait()
                         and not self.store.one("SELECT id FROM action WHERE state IN ('unknown','dispatching')")
                         and receipt and all(receipt.get(k) == v for k, v in expected.items()) and nonblank(context)
                         and not self.store.one("SELECT id FROM dispatch WHERE context=?", context)
@@ -459,19 +545,17 @@ class Execution:
                  and self.fx.verify_clear(continuation_id, proof), "No matching fresh-context proof")
             if task["role"] == "leader":
                 need(self.adopt(task["id"]), "Inbox adoption still pending")
+            current = self.session_policy(task["id"], old)
             if task["role"] == "worker":
-                need(self.live_leader(), "Leader must be adopted before worker resumes")
+                need(self.worker_mode(task, current["body"], self.fx.read_observations),
+                     "Leader or single-worker routing is required before worker resumes")
+            need(proof.get("policy_revision") == current["policy_revision"], "Fresh-context proof has wrong policy revision")
             pending_wait = self.gate_wait()
             if not pending_wait:
-                decision = route(self.policy()["body"], task["role"], self.fx.read_observations(),
+                decision = route(current["body"], task["role"], self.fx.read_observations(),
                                  self.clock(), preferred=old["model"])
-                need(decision["status"] == "SELECTED", "Current policy or quota holds same-model continuation")
-                binding = next(r for r in self.policy()["body"]["roles"][task["role"]]["models"]
-                               if r["alias"] == old["model"])
-                need(binding == old["binding"] or all(binding[k] == old["binding"][k] for k in (
-                    "provider_hint", "provider_model_id", "account_ref", "host_ref", "effort")),
-                     "Same-model binding changed")
-            new = self.insert_dispatch(task, old["binding"], self.pointer("active"), old["epoch"]+1)
+                need(decision["status"] == "SELECTED", "Pinned policy or quota holds same-model continuation")
+            new = self.insert_dispatch(task, old["binding"], current["policy_revision"], old["epoch"]+1)
             self.own(new, context, proof, "suspended" if pending_wait else "live", evidence=cont["evidence"])
             self.consume(cont, new["id"], proof)
             return self.dispatch(new["id"])
@@ -482,6 +566,11 @@ class Execution:
             goal = self.goal()
             accepted = bool(goal and goal["status"] not in TERMINAL and record and record["state"] == "live"
                             and self.task(record["task_id"])["active"])
+            if accepted:
+                try:
+                    self.session_policy(record["task_id"], record)
+                except Hold:
+                    accepted = False
             if accepted:
                 self.save_checkpoint(dispatch_id, evidence, goal)
             self.audit("result_accepted" if accepted else "stale_result", dispatch_id)

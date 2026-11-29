@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from unittest.mock import Mock, patch
 
 from delivery_control import live, muse, orca_source
-from delivery_control.store import Hold
+from delivery_control.store import Hold, Store
 
 
 POLICY = {"five_hour": "wait", "weekly": "failover"}
@@ -16,6 +16,65 @@ def window(minutes, used):
 
 
 class LiveRoutingTests(unittest.TestCase):
+    def test_standalone_worker_stays_pinned_across_quota_wait_and_continue(self):
+        with tempfile.TemporaryDirectory() as state, patch.object(live.time, "time", return_value=NOW) as clock, \
+                patch.object(live, "observe", return_value={"status": "failover", "recheck_at": NOW + 120}) as quota, \
+                patch.object(live, "turn", return_value={"status": "completed", "text": "result"}) as turn:
+            result = live.run(state, "task", "checkpoint", dict(POLICY, single_worker=True), "muse", "start")
+            self.assertEqual((result["status"], result["retry_at"]), ("waiting", NOW + 120))
+            self.assertTrue(result["single_worker"])
+            turn.assert_not_called()
+            clock.return_value = NOW + 120
+            quota.return_value = {"status": "ready"}
+            result = live.run(state)
+            self.assertEqual((result["status"], result["attempts"]), ("completed", ["muse"]))
+            self.assertEqual([call.args[0] for call in quota.call_args_list], ["muse", "muse"])
+            self.assertEqual(turn.call_args.args[0], "muse")
+
+    def test_standalone_worker_overflow_keeps_checkpoint_without_another_provider(self):
+        with tempfile.TemporaryDirectory() as state, \
+                patch.object(live, "observe", return_value={"status": "ready"}) as quota, \
+                patch.object(live, "turn", return_value={"status": "context_exhausted"}) as turn:
+            result = live.run(state, "task", "checkpoint", dict(POLICY, single_worker=True), "muse", "start")
+            self.assertEqual((result["status"], result["reason"], result["attempts"]),
+                             ("waiting", "context_exhausted", ["muse"]))
+            self.assertEqual(live.run(state), result)
+            quota.assert_called_once()
+            turn.assert_called_once()
+
+    def test_codex_readiness_requires_exact_model_and_effort(self):
+        limits = {"ordinaryUsageAllowed": True, "rateLimits": {"limitId": "codex", "primary": {
+            "windowDurationMins": 10080, "usedPercent": 10, "resetsAt": NOW + 3600,
+        }}}
+        target = {"model": live.MODELS["codex"], "hidden": False,
+                  "supportedReasoningEfforts": [{"reasoningEffort": "high"}]}
+        responses = {"initialize": {}, "account/read": {"account": {"type": "chatgpt"}},
+                     "account/rateLimits/read": limits, "model/list": {"data": [target]}}
+        rpc = Mock()
+        rpc.call.side_effect = lambda method, *params: responses[method]
+
+        @contextmanager
+        def connection(command, cwd, env, timeout):
+            self.assertIn('model_provider="openai"', command)
+            self.assertNotIn("OPENAI_API_KEY", env)
+            self.assertNotIn("OPENAI_BASE_URL", env)
+            yield rpc
+
+        with patch.object(live, "connect", connection), patch.object(live.time, "time", return_value=NOW), \
+                patch.dict(live.os.environ, {"OPENAI_API_KEY": "fixture", "OPENAI_BASE_URL": "fixture"}):
+            self.assertEqual(live.observe("codex", ".", POLICY)["status"], "ready")
+            for row in (dict(target, hidden=True), dict(target, supportedReasoningEfforts=[]),
+                        dict(target, model="another-model")):
+                with self.subTest(row=row):
+                    responses["model/list"]["data"] = [row]
+                    decision = live.observe("codex", ".", POLICY)
+                    self.assertEqual((decision["status"], decision["reason"]),
+                                     ("hold", "model_or_effort_unverified"))
+            rpc.call.reset_mock()
+            limits["rateLimits"]["primary"]["usedPercent"] = 100
+            self.assertEqual(live.observe("codex", ".", POLICY)["reason"], "weekly")
+            self.assertEqual(rpc.call.call_args.args[0], "account/rateLimits/read")
+
     def test_duration_distinguishes_five_hour_from_weekly(self):
         five_hour = window(300, 100)
         weekly = window(10080, 100)
@@ -37,12 +96,18 @@ class LiveRoutingTests(unittest.TestCase):
         self.assertEqual(live.quota_decision([window(10080, 20)], None, POLICY, NOW)["status"], "hold")
 
     def test_stale_or_partial_muse_status_cannot_establish_capacity(self):
-        pool = {"status": "ok", "updatedAt": (NOW - 301) * 1000, "usageMetadata": {"source": "cli"},
+        pool = {"provider": "muse", "status": "ok", "updatedAt": (NOW - 301) * 1000,
+                "usageMetadata": {"source": "cli"},
                 "session": {"windowMinutes": 300, "usedPercent": 10, "resetsAt": (NOW + 3600) * 1000},
                 "weekly": {"windowMinutes": 10080, "usedPercent": 60, "resetsAt": (NOW + 86400) * 1000}}
         self.assertEqual(live.tracked_muse_quota(pool, POLICY, NOW)["status"], "hold")
         pool["updatedAt"] = (NOW - 20) * 1000
         self.assertEqual(live.tracked_muse_quota(pool, POLICY, NOW)["status"], "ready")
+        wrong_pool = dict(pool, provider="codex")
+        self.assertEqual(live.tracked_muse_quota(wrong_pool, POLICY, NOW),
+                         {"status": "hold", "reason": "quota_read_unavailable"})
+        pool["session"]["resetsAt"] += 1
+        self.assertEqual(live.tracked_muse_quota(pool, POLICY, NOW)["windows"]["five_hour"]["reset_at"], NOW + 3601)
         pool["weekly"] = None
         self.assertEqual(live.tracked_muse_quota(pool, POLICY, NOW)["status"], "hold")
 
@@ -60,6 +125,44 @@ class LiveRoutingTests(unittest.TestCase):
         quota = Mock(side_effect=lambda p: {"status": "ready" if p == "codex" else "hold"})
         self.assertIsNone(live.decide_route("muse", "quota_denied", quota))
         quota.assert_called_once_with("muse")
+
+    def test_explicit_muse_probe_is_consumed_on_unknown_quota_denial(self):
+        unknown = {"status": "hold", "reason": "unknown_quota", "source": "orca_account_tracker"}
+        with tempfile.TemporaryDirectory() as state, \
+                patch.object(live.time, "time", return_value=NOW) as clock, \
+                patch.object(live, "observe", return_value=unknown) as observe, \
+                patch.object(live, "turn", side_effect=[
+                    {"status": "quota_denied", "retry_at": NOW + 60},
+                    {"status": "quota_denied", "retry_at": NOW + 120},
+                ]) as turn:
+            result = live.run(state, "task", "checkpoint", dict(POLICY, probe_muse=True), "muse", "start")
+            self.assertEqual((result["status"], result["reason"], result["attempts"], result["retry_at"]),
+                             ("waiting", "quota_denied", ["muse"], NOW + 60))
+            clock.return_value = NOW + 59
+            self.assertEqual(live.run(state), result)
+            turn.assert_called_once()
+            clock.return_value = NOW + 60
+            observe.return_value = {"status": "hold", "reason": "quota_read_unavailable"}
+            self.assertEqual(live.run(state)["attempts"], ["muse"])
+            turn.assert_called_once()
+            observe.return_value = unknown
+            result = live.run(state)
+            self.assertEqual((result["status"], result["reason"], result["attempts"], result["retry_at"]),
+                             ("waiting", "quota_denied", ["muse", "muse"], NOW + 120))
+            clock.return_value = NOW + 120
+            self.assertEqual(live.run(state), result)
+            self.assertEqual([call.args[0] for call in turn.call_args_list], ["muse", "muse"])
+            self.assertTrue(all(call.args[0] == "muse" for call in observe.call_args_list))
+
+    def test_muse_probe_respects_known_wait_and_unavailable_tracker(self):
+        policy = dict(POLICY, probe_muse=True)
+        for observation in ({"status": "wait", "reason": "five_hour", "recheck_at": NOW + 60},
+                            {"status": "hold", "reason": "quota_read_unavailable"}):
+            with self.subTest(observation=observation), tempfile.TemporaryDirectory() as state, \
+                    patch.object(live, "observe", return_value=observation), patch.object(live, "turn") as turn:
+                result = live.run(state, "task", "checkpoint", policy, "muse", "start")
+                self.assertEqual(result["attempts"], [])
+                turn.assert_not_called()
 
     def test_weekly_failover_requires_alternate_capacity(self):
         quota = Mock(side_effect=lambda p: {"status": "ready" if p == "muse" else "failover"})
@@ -81,8 +184,10 @@ class LiveRoutingTests(unittest.TestCase):
         exited = False
 
         @contextmanager
-        def connection(*args, **kwargs):
+        def connection(command, cwd, env, timeout, *, jsonrpc):
             nonlocal exited
+            self.assertEqual(env["MUSE_NO_AUTO_UPDATE"], "1")
+            self.assertNotIn("MUSE_LAUNCHER_INSTALL", env)
             yield rpc
             exited = True
 
@@ -90,11 +195,13 @@ class LiveRoutingTests(unittest.TestCase):
             self.assertTrue(exited)
             self.assertEqual(rpc.next_notification.call_count, 2)
             self.assertIn("last safe checkpoint", input)
+            self.assertIn('model_provider="openai"', command)
             return Mock(returncode=0, stdout=(
                 '{"type":"item.completed","item":{"type":"agent_message","text":"resumed"}}\n'
                 '{"type":"turn.completed"}\n'))
 
         with tempfile.TemporaryDirectory() as state, patch.object(muse, "connect", connection), \
+                patch.dict(live.os.environ, {"MUSE_LAUNCHER_INSTALL": "1", "MUSE_NO_AUTO_UPDATE": "0"}), \
                 patch.object(live, "observe", return_value={"status": "ready"}), \
                 patch.object(live.subprocess, "run", side_effect=codex) as launch:
             args = state, "task", "last safe checkpoint", POLICY, "muse", "start"
@@ -104,6 +211,8 @@ class LiveRoutingTests(unittest.TestCase):
             self.assertEqual((receipt["provider"], receipt["text"]), ("codex", "resumed"))
             self.assertEqual(live.run(*args), receipt)
             launch.assert_called_once()
+            self.assertEqual(rpc.call.call_args_list[1].args[1]["config"],
+                             {"developerPrompt": "", "mcpServers": {}})
 
     def test_muse_live_five_hour_limit_waits_and_resumes_on_same_provider(self):
         reset = NOW + 3600
@@ -112,7 +221,7 @@ class LiveRoutingTests(unittest.TestCase):
                  "weekly": {"usedPercent": 30, "resetsAtMs": (NOW + 86400) * 1000}}
         with tempfile.TemporaryDirectory() as state, patch.object(live.time, "time", return_value=NOW) as now, \
                 patch.object(live, "observe", return_value={"status": "ready"}) as observe, \
-                patch.object(live, "turn", side_effect=[{"status": "quota_denied", "usage": usage},
+                patch.object(live, "turn", side_effect=[{"status": "quota_denied", "usage": usage, "retry_at": reset},
                                                        {"status": "completed", "text": "done"}]) as turn:
             args = state, "task", "checkpoint", POLICY, "muse", "start"
             result = live.run(*args)
@@ -129,6 +238,30 @@ class LiveRoutingTests(unittest.TestCase):
             self.assertEqual(live.run(*args)["provider"], "muse")
             self.assertEqual([call.args[0] for call in turn.call_args_list], ["muse", "muse"])
 
+    def test_muse_usage_must_match_terminal_reset_to_trigger_weekly_failover(self):
+        window_reset = NOW + 3600
+        weekly_reset = NOW + 86400
+        usage = {"observedAtMs": NOW * 1000,
+                 "window": {"windowDurationMins": 300, "usedPercent": 30, "resetsAtMs": window_reset * 1000},
+                 "weekly": {"usedPercent": 100, "resetsAtMs": weekly_reset * 1000}}
+        for denied_reset, attempts in ((weekly_reset, ["muse", "codex"]), (window_reset, ["muse"])):
+            with self.subTest(denied_reset=denied_reset), tempfile.TemporaryDirectory() as state, \
+                    patch.object(live.time, "time", return_value=NOW), \
+                    patch.object(live, "observe", side_effect=[{"status": "ready"}, {"status": "ready"}]) as observe, \
+                    patch.object(live, "turn", side_effect=[
+                        {"status": "quota_denied", "usage": usage, "retry_at": denied_reset},
+                        {"status": "completed", "text": "done"},
+                    ]) as turn:
+                result = live.run(state, "task", "checkpoint", POLICY, "muse", "start")
+                self.assertEqual(result["attempts"], attempts)
+                self.assertEqual([call.args[0] for call in turn.call_args_list], attempts)
+                if denied_reset == window_reset:
+                    self.assertEqual((result["status"], result["retry_at"]), ("waiting", window_reset))
+                    self.assertEqual([call.args[0] for call in observe.call_args_list], ["muse", "muse"])
+                else:
+                    self.assertEqual(result["provider"], "codex")
+                    self.assertEqual([call.args[0] for call in observe.call_args_list], ["muse", "codex"])
+
     def test_resume_dispatches_only_once_and_uses_the_checkpoint(self):
         with tempfile.TemporaryDirectory() as state, patch.object(live, "observe") as observe, \
                 patch.object(live, "turn", return_value={"status": "completed", "text": "done"}) as turn:
@@ -139,6 +272,46 @@ class LiveRoutingTests(unittest.TestCase):
             self.assertEqual(live.run(*args), result)
             turn.assert_called_once()
             self.assertIn("checkpoint value", turn.call_args.args[2])
+
+    def test_saved_continuation_keeps_original_policy_and_orca_fence(self):
+        with tempfile.TemporaryDirectory() as state, patch.object(live, "observe") as observe, \
+                patch.object(live, "turn", return_value={"status": "completed", "text": "done"}) as turn, \
+                patch.object(orca_source, "verify") as verify:
+            observe.return_value = {"status": "hold"}
+            policy = dict(POLICY, weekly="wait")
+            args = state, "task", "original checkpoint", policy, "muse", "context_exhausted"
+            self.assertEqual(live.run(*args, source_dispatch="source")["status"], "waiting")
+            turn.assert_not_called()
+            verify.assert_not_called()
+            with self.assertRaisesRegex(Hold, "different checkpoint"):
+                live.run(state, "task", "replacement checkpoint", policy, "muse", "context_exhausted",
+                         source_dispatch="source")
+            observe.return_value = {"status": "ready"}
+            result = live.run(state)
+            self.assertEqual(result["provider"], "codex")
+            self.assertEqual(observe.call_args.args[2], policy)
+            verify.assert_called_once_with("source", "muse")
+            self.assertIn("original checkpoint", turn.call_args.args[2])
+            self.assertEqual(live.run(state), result)
+            turn.assert_called_once()
+
+    def test_older_ledger_requires_original_input_before_continuing(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(live, "observe", return_value={"status": "hold"}) as observe, \
+                patch.object(live, "turn") as turn:
+            args = directory, "task", "original checkpoint", POLICY, "muse", "start"
+            waiting = live.run(*args)
+            state = Store(directory)
+            try:
+                state.db.execute("DROP TABLE live_input")
+            finally:
+                state.close()
+            with self.assertRaisesRegex(Hold, "No saved checkpoint"):
+                live.run(directory)
+            self.assertEqual(live.run(*args), waiting)
+            self.assertEqual(live.run(directory), waiting)
+            self.assertEqual(observe.call_count, 3)
+            turn.assert_not_called()
 
     def test_unknown_launch_is_not_retried_after_reopen(self):
         with tempfile.TemporaryDirectory() as state, patch.object(live, "observe") as observe, \
@@ -166,6 +339,88 @@ class LiveRoutingTests(unittest.TestCase):
             self.assertEqual(result["provider"], "codex")
             self.assertEqual(result["attempts"], ["muse", "codex"])
             self.assertEqual(turn.call_count, 2)
+
+    def test_watch_waits_for_five_hour_reset_then_starts_only_muse(self):
+        elapsed = 0
+        reset = NOW + 121
+
+        def sleep(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+
+        def observe(provider, cwd, policy):
+            self.assertEqual(provider, "muse")
+            if elapsed < 121:
+                return {"status": "wait", "reason": "five_hour", "recheck_at": reset}
+            return {"status": "ready"}
+
+        with tempfile.TemporaryDirectory() as state, \
+                patch.object(live.time, "time", side_effect=lambda: NOW + elapsed), \
+                patch.object(live.time, "monotonic", side_effect=lambda: elapsed), \
+                patch.object(live.time, "sleep", side_effect=sleep) as resting, \
+                patch.object(live, "observe", side_effect=observe) as check, \
+                patch.object(live, "turn", return_value={"status": "completed", "text": "done"}) as turn:
+            result = live.watch(lambda: live.run(state, "task", "checkpoint", POLICY, "muse", "start"), 180)
+            self.assertEqual(result["attempts"], ["muse"])
+            self.assertEqual([call.args[0] for call in resting.call_args_list], [60, 60, 1])
+            self.assertEqual(check.call_count, 2)
+            turn.assert_called_once()
+
+    def test_watch_waits_for_codex_after_muse_context_exhaustion(self):
+        elapsed = 0
+        reset = NOW + 10
+
+        def sleep(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+
+        def observe(provider, cwd, policy):
+            if provider == "codex" and elapsed < 10:
+                return {"status": "wait", "reason": "five_hour", "recheck_at": reset}
+            return {"status": "ready"}
+
+        with tempfile.TemporaryDirectory() as state, \
+                patch.object(live.time, "time", side_effect=lambda: NOW + elapsed), \
+                patch.object(live.time, "monotonic", side_effect=lambda: elapsed), \
+                patch.object(live.time, "sleep", side_effect=sleep) as resting, \
+                patch.object(live, "observe", side_effect=observe) as check, \
+                patch.object(live, "turn", return_value={"status": "completed", "text": "done"}) as turn:
+            args = state, "task", "checkpoint", POLICY, "muse", "context_exhausted"
+            result = live.watch(lambda: live.run(*args), 60)
+            self.assertEqual(result["attempts"], ["codex"])
+            self.assertEqual([call.args[0] for call in check.call_args_list], ["codex", "codex"])
+            self.assertEqual(turn.call_args.args[0], "codex")
+            turn.assert_called_once()
+            resting.assert_called_once_with(10)
+
+    def test_watch_can_recheck_weekly_fallback_before_source_reset(self):
+        elapsed = 0
+
+        def sleep(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+
+        def observe(provider, cwd, policy):
+            if provider == "muse":
+                return {"status": "failover", "reason": "weekly", "recheck_at": NOW + 604800}
+            return {"status": "ready" if elapsed >= 60 else "hold"}
+
+        with tempfile.TemporaryDirectory() as state, \
+                patch.object(live.time, "time", side_effect=lambda: NOW + elapsed), \
+                patch.object(live.time, "monotonic", side_effect=lambda: elapsed), \
+                patch.object(live.time, "sleep", side_effect=sleep) as resting, \
+                patch.object(live, "observe", side_effect=observe), \
+                patch.object(live, "turn", return_value={"status": "completed", "text": "done"}):
+            result = live.watch(lambda: live.run(state, "task", "checkpoint", POLICY, "muse", "start"), 180)
+            self.assertEqual(result["attempts"], ["codex"])
+            resting.assert_called_once_with(60)
+
+    def test_watch_with_unknown_reset_returns_without_polling(self):
+        current = Mock(return_value={"status": "waiting", "retry_at": None})
+        with patch.object(live.time, "sleep") as resting:
+            self.assertEqual(live.watch(current, 180)["status"], "waiting")
+            resting.assert_not_called()
+        current.assert_called_once()
 
 
 class OrcaSourceTests(unittest.TestCase):

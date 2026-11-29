@@ -5,6 +5,7 @@ import secrets
 import time
 from uuid import UUID
 
+from . import __version__
 from .stdio import connect
 from .store import Hold
 
@@ -19,15 +20,19 @@ def command_id():
 
 
 def run_turn(cwd, prompt, model, env, valid_text, *, provider="meta"):
+    env = dict(env, MUSE_NO_AUTO_UPDATE="1")
+    env.pop("MUSE_LAUNCHER_INSTALL", None)
     command = ["muse", "serve", "--provider", provider, "--preset", "empty", "--no-session-log",
                "--disable-write", "--disable-shell", "--disable-request-user-input",
-               "--sandbox-network", "restricted", "-c", "run.reminder_roster=[]"]
+               "--sandbox-network", "restricted", "-c", "run.reminder_roster=[]",
+               "-c", "context.foreign_personal_rules=false", "-c", "context.foreign_personal_skills=false",
+               "-c", 'tools.web_search.mode="off"', "-c", "tools.web_fetch.enabled=false"]
     with connect(command, cwd, env, 90, jsonrpc=True) as rpc:
-        rpc.call("initialize", {"clientInfo": {"name": "delivery_control", "version": "0.1.0"}})
+        rpc.call("initialize", {"clientInfo": {"name": "delivery_control", "version": __version__}})
         rpc.notify("initialized")
         session = rpc.call("session/start", {"commandId": command_id(), "modelId": model,
                            "workspaceRoot": str(Path(cwd).resolve()), "approvalMode": "denyUnmatched",
-                           "config": {"developerInstructions": "", "mcpServers": {}}})["session"]
+                           "config": {"developerPrompt": "", "mcpServers": {}}})["session"]
         session_id = session["sessionId"]
         if session.get("path") != "" or session.get("activeTurnId") is not None:
             raise Hold("Muse did not open a fresh ephemeral session")

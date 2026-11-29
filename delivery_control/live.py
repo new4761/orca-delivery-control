@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 import time
 
-from . import muse, orca_source
+from . import __version__, muse, orca_source
 from .policy import canonical, digest
 from .stdio import connect
 from .store import Hold, Store
@@ -15,25 +15,36 @@ from .store import Hold, Store
 
 MODELS = {"codex": "gpt-6.1-terra", "muse": "muse-spark-1.3"}
 WINDOWS = {300: "five_hour", 10080: "weekly"}
+CODEX_ROUTE = ("-c", 'model_provider="openai"')
+CODEX_EFFORT = "high"
 
 
 def subscription_env():
     env = os.environ.copy()
-    for key in ("OPENAI_API_KEY", "CODEX_API_KEY", "META_API_KEY", "MUSE_API_KEY"):
+    for key in ("OPENAI_API_KEY", "OPENAI_BASE_URL", "CODEX_API_KEY", "META_API_KEY", "MUSE_API_KEY"):
         env.pop(key, None)
     return env
 
 
-def codex_rpc(cwd):
-    """Read the installed Codex protocol without starting a model turn."""
-    command = ["codex", "app-server", "--stdio"]
+def codex_observation(cwd, policy):
+    """Verify included capacity and the requested model without starting a model turn."""
+    command = ["codex", "app-server", "--stdio", *CODEX_ROUTE]
     with connect(command, cwd, subscription_env(), 12) as rpc:
-        rpc.call("initialize", {"clientInfo": {"name": "delivery_control", "version": "0.1.0"}})
+        rpc.call("initialize", {"clientInfo": {"name": "delivery_control", "version": __version__}})
         rpc.notify("initialized")
         account = rpc.call("account/read", {"refreshToken": False}).get("account") or {}
         if account.get("type") != "chatgpt":
-            return {}
-        return rpc.call("account/rateLimits/read")
+            return {"status": "hold", "reason": "subscription_unverified"}
+        decision = codex_quota(rpc.call("account/rateLimits/read"), policy, time.time())
+        if decision["status"] != "ready":
+            return decision
+        page = rpc.call("model/list", {"limit": 100, "includeHidden": False})
+        for entry in page["data"]:
+            if (entry.get("model") == MODELS["codex"] and entry.get("hidden") is False
+                    and any(effort.get("reasoningEffort") == CODEX_EFFORT
+                            for effort in entry["supportedReasoningEfforts"])):
+                return decision
+        return dict(decision, status="hold", reason="model_or_effort_unverified")
 
 
 def quota_decision(windows, allowed, policy, now):
@@ -73,6 +84,8 @@ def codex_quota(body, policy, now):
 
 
 def tracked_muse_quota(pool, policy, now):
+    if not isinstance(pool, dict) or pool.get("provider") != "muse":
+        return {"status": "hold", "reason": "quota_read_unavailable"}
     updated = pool.get("updatedAt")
     if (pool.get("status") != "ok" or type(updated) is not int
             or not 0 <= now - updated / 1000 <= 300
@@ -85,12 +98,12 @@ def tracked_muse_quota(pool, policy, now):
             continue
         reset = row.get("resetsAt")
         windows.append({"minutes": minutes, "used": row.get("usedPercent"),
-                        "reset": reset // 1000 if type(reset) is int else None})
+                        "reset": (reset + 999) // 1000 if type(reset) is int else None})
     # A partial snapshot can establish exhaustion but not included capacity.
     return quota_decision(windows, len(windows) == len(WINDOWS), policy, now)
 
 
-def muse_turn_quota(usage, policy, now):
+def muse_turn_quota(usage, denied_reset, policy, now):
     if not isinstance(usage, dict):
         return None
     observed = usage.get("observedAtMs")
@@ -107,7 +120,8 @@ def muse_turn_quota(usage, policy, now):
                         "reset": (reset + 999) // 1000 if type(reset) is int else None})
     # A terminal quota denial cannot become ready from a concurrent usage snapshot.
     decision = quota_decision(windows, False, policy, now)
-    if decision["status"] != "hold":
+    # usage/read may return an earlier observation. Tie it to the terminal reset.
+    if any(decision["windows"][name]["reset_at"] == denied_reset for name in decision.get("exhausted", [])):
         return dict(decision, source="muse_protocol", observed_at=observed / 1000)
     return None
 
@@ -115,7 +129,8 @@ def muse_turn_quota(usage, policy, now):
 def observe(provider, cwd, policy):
     try:
         if provider == "codex":
-            return dict(codex_quota(codex_rpc(cwd), policy, time.time()), source="codex_app_server")
+            return dict(codex_observation(cwd, policy), source="codex_app_server")
+        # Account listing is host-local; the CLI rejects --environment for it.
         raw = subprocess.run(["orca", "account", "list", "--json"], env=subscription_env(),
                              capture_output=True, text=True, timeout=12, check=True)
         pools = json.loads(raw.stdout)["result"]["rateLimits"]
@@ -146,7 +161,7 @@ def turn(provider, cwd, prompt):
         if provider == "muse":
             return muse.run_turn(cwd, prompt, MODELS[provider], subscription_env(), valid_text)
         command = ["codex", "-a", "never", "exec", "--model", MODELS[provider],
-                   "-c", 'model_reasoning_effort="high"', "--sandbox", "read-only",
+                   *CODEX_ROUTE, "-c", f'model_reasoning_effort="{CODEX_EFFORT}"', "--sandbox", "read-only",
                    "--ignore-user-config", "--skip-git-repo-check", "--ephemeral", "--json", "-"]
         result = subprocess.run(command, input=prompt,
                                 cwd=cwd, env=subscription_env(), capture_output=True,
@@ -163,12 +178,19 @@ def valid_text(value):
     return isinstance(value, str) and bool(value.strip()) and len(value.encode("utf-8")) <= 16000
 
 
-def decide_route(current, reason, quota):
+def decide_route(current, reason, quota, *, single_worker=False):
     """Recheck priority at a safe boundary. A wait never opens another session."""
+    if single_worker:
+        if reason == "context_exhausted":
+            return None
+        observed = quota(current)
+        return current if observed["status"] == "ready" and reason != "quota_denied" else None
     if current == "muse" and reason in ("context_exhausted", "safe_boundary"):
         if quota("codex")["status"] == "ready":
             return "codex"
-        return "muse" if quota("muse")["status"] == "ready" else None
+        if reason == "safe_boundary" and quota("muse")["status"] == "ready":
+            return "muse"
+        return None
     status = quota(current)["status"]
     if status == "ready" and reason != "quota_denied":
         return current
@@ -178,21 +200,69 @@ def decide_route(current, reason, quota):
     return None
 
 
-def run(directory, task, checkpoint, policy, current, reason, *, source_dispatch=None):
-    """Own a new text turn or resume after an explicit stopped-source boundary."""
-    if not valid_text(task) or not valid_text(checkpoint):
-        raise Hold("Task and checkpoint must each be nonempty and at most 16 KB")
-    binding = [task, checkpoint, policy, current, reason]
-    if source_dispatch is not None:
-        binding.append(source_dispatch)
+def muse_tracker_unknown(observation):
+    return observation == {"status": "hold", "reason": "unknown_quota", "source": "orca_account_tracker"}
+
+
+def watch(run_once, seconds):
+    """Recheck a documented quota wait within a caller-supplied time limit."""
+    deadline = time.monotonic() + seconds
+    result = run_once()
+    while result["status"] == "waiting" and time.monotonic() < deadline:
+        reset = result.get("retry_at")
+        if reset is None:
+            break
+        now = time.time()
+        quota = result["quota"].get(result["from_provider"], {})
+        if not result.get("single_worker") and quota.get("status") == "failover" and reset > now:
+            due = min(reset, now + 60)  # The destination may become ready before the source resets.
+        else:
+            due = reset if reset > now else now + 60
+        while True:
+            remaining = min(due - time.time(), deadline - time.monotonic())
+            if remaining <= 0:
+                break
+            time.sleep(min(remaining, 60))
+        if time.monotonic() >= deadline:
+            break
+        result = run_once()
+    return result
+
+
+def input_binding(state, task, checkpoint, policy, current, reason, source_dispatch):
+    state.db.execute("CREATE TABLE IF NOT EXISTS live_input (key TEXT PRIMARY KEY, binding TEXT NOT NULL)")
+    saved = state.one("SELECT * FROM live_input")
+    if task is None:
+        if saved is None:
+            raise Hold("No saved checkpoint. Start or resume with the original task and checkpoint files")
+        binding = json.loads(saved["binding"])
+    else:
+        if not valid_text(task) or not valid_text(checkpoint):
+            raise Hold("Task and checkpoint must each be nonempty and at most 16 KB")
+        binding = [task, checkpoint, policy, current, reason]
+        if source_dispatch is not None:
+            binding.append(source_dispatch)
     key = digest(binding)
-    source_provider = current
+    if saved is not None and (saved["key"] != key or saved["binding"] != canonical(binding)):
+        raise Hold("This state directory belongs to a different checkpoint or its saved input changed")
+    return key, binding
+
+
+def run(directory, task=None, checkpoint=None, policy=None, current=None, reason=None, *, source_dispatch=None):
+    """Advance an isolated text turn using the supplied or previously saved input."""
     with contextlib.closing(Store(directory)) as state, tempfile.TemporaryDirectory() as cwd:
         state.db.execute("CREATE TABLE IF NOT EXISTS live_run (key TEXT PRIMARY KEY, result TEXT NOT NULL)")
+        key, binding = input_binding(state, task, checkpoint, policy, current, reason, source_dispatch)
+        task, checkpoint, policy, current, reason = binding[:5]
+        source_dispatch = binding[5] if len(binding) == 6 else None
+        source_provider = current
+        single_worker = policy.get("single_worker") is True
+        muse_probe = current == "muse" and reason == "start" and policy.get("probe_muse") is True
         prior = state.one("SELECT * FROM live_run")
+        if prior and prior["key"] != key:
+            raise Hold("This state directory belongs to a different checkpoint")
+        state.db.execute("INSERT OR IGNORE INTO live_input VALUES (?,?)", (key, canonical(binding)))
         if prior:
-            if prior["key"] != key:
-                raise Hold("This state directory belongs to a different checkpoint")
             result = json.loads(prior["result"])
             if result["status"] != "waiting":
                 return result
@@ -207,6 +277,8 @@ def run(directory, task, checkpoint, policy, current, reason, *, source_dispatch
 
         def save(result):
             result["failures"] = failures
+            if single_worker:
+                result["single_worker"] = True
             state.db.execute("INSERT INTO live_run VALUES (?,?) ON CONFLICT(key) DO UPDATE SET result=excluded.result",
                              (key, canonical(result)))
             return result
@@ -228,19 +300,28 @@ def run(directory, task, checkpoint, policy, current, reason, *, source_dispatch
             return observations[provider]
 
         def waiting():
-            source = observations.get(current, {})
-            resets = [value for value in (source.get("recheck_at"), retry_at) if value is not None]
+            waiting_on = "codex" if not single_worker and current == "muse" and reason == "context_exhausted" else current
+            quota_reset = observations.get(waiting_on, {}).get("recheck_at")
+            resets = [value for value in (quota_reset, retry_at) if value is not None]
             reset = max(resets, default=None)
             return save({"status": "waiting", "quota": observations, "attempts": attempts,
                          "from_provider": current, "reason": reason, "retry_at": reset})
 
         blocked = set(attempts)
+        probe_retry = False
         if reason == "quota_denied" and retry_at is not None and time.time() >= retry_at:
-            if quota(current)["status"] == "ready":
+            observed = quota(current)
+            probe_retry = (muse_probe and current == "muse" and attempts == ["muse"]
+                           and failures[-1:] == [{"provider": "muse", "reason": "quota_denied"}]
+                           and muse_tracker_unknown(observed))
+            if observed["status"] == "ready" or probe_retry:
                 reason = "quota_reset"
                 blocked.discard(current)
                 retry_at = None
-        selected = decide_route(current, reason, quota)
+        selected = decide_route(current, reason, quota, single_worker=single_worker)
+        if probe_retry or (muse_probe and reason == "start" and not attempts
+                           and muse_tracker_unknown(observations.get(current))):
+            selected = "muse"
         if selected is None:
             return waiting()
         prompt = ("Continue the following read-only text task from the supplied checkpoint. "
@@ -262,11 +343,11 @@ def run(directory, task, checkpoint, policy, current, reason, *, source_dispatch
             current, reason = selected, result["status"]
             retry_at = result.get("retry_at")
             if current == "muse" and reason == "quota_denied":
-                measured = muse_turn_quota(result.get("usage"), policy, time.time())
+                measured = muse_turn_quota(result.get("usage"), retry_at, policy, time.time())
                 if measured:
                     observations[current] = measured
             waiting()  # Recover this known stop even if the next quota check is interrupted.
-            selected = decide_route(current, reason, quota)
+            selected = decide_route(current, reason, quota, single_worker=single_worker)
             if selected is None:
                 break
         return waiting()

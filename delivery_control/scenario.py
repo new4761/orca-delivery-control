@@ -31,7 +31,7 @@ def exercise(directory, *, overview_only=False):
         dc.admit(adapters.owner, "fixture-pos-101", "fixture-item-101", "fixture/pos",
                  ["Release acceptance", "Running revision verified"])
         dc.prepare_slice(adapters.owner, "slice-101", "issue draft 101", "ID", "fixture/checkout",
-                         "fixture-feature", "fixture-staging")
+                         "fixture-feature", "fixture-staging", preset_assignments={"leader": ("fixture-default", 1), "worker": ("fixture-default", 1)})
         leader = dc.launch("slice-101:leader")
         worker = dc.launch("slice-101:worker")
         dc.checkpoint(leader["id"], {"worktree": "fixture checkout", "evidence": ["slice scope verified"]})

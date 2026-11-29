@@ -1,5 +1,6 @@
 """Local fixture and isolated provider runner entry points."""
 import argparse
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,7 @@ import time
 from .controller import Controller
 from .fakes import FixtureAdapters
 from .handoff import build_handoff, markdown
-from . import live, orca_source
+from . import live, orca_source, supervised
 from .policy import bind_fixture, defaults, route, validate
 from .scenario import exercise
 from .snapshot import read_snapshot
@@ -21,6 +22,18 @@ from .store import Hold
 def read_json(path):
     with Path(path).open(encoding="utf-8") as file:
         return json.load(file)
+
+
+def read_assignment_json(path):
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise Hold("Ambiguous assignment JSON: duplicate key")
+            result[key] = value
+        return result
+    with Path(path).open(encoding="utf-8") as file:
+        return json.load(file, object_pairs_hook=unique)
 
 
 def emit(value):
@@ -55,17 +68,46 @@ def parse():
     status.add_argument("--json", action="store_true")
     status.add_argument("--output", type=Path)
     commands.add_parser("history")
+    prepare_demo = commands.add_parser("prepare-demo", help="Prepare a fresh unstarted fixture goal with unassigned sessions")
+    prepare_demo.add_argument("--single-worker", action="store_true", help="Prepare only one worker and no leader session")
+    apply = commands.add_parser("preset-apply", help="Apply one exported assignment to the exact private fixture ledger")
+    apply.add_argument("file", type=Path)
+    launch = commands.add_parser("fixture-launch", help="Execute only the named fixture task using its pinned preset")
+    launch.add_argument("--task", required=True)
     source = commands.add_parser("live-orca-check", help="Check whether a local Orca worker has exited")
     source.add_argument("--dispatch", required=True)
     source.add_argument("--from-provider", choices=live.MODELS, required=True)
-    for name in ("live-quota", "live-resume", "live-start"):
+    prepare = commands.add_parser("supervised-prepare", help="Create a local preset trial brief without launching anything")
+    prepare.add_argument("--task", required=True, help="Exact assigned fixture task")
+    prepare.add_argument("--trial", type=Path, required=True, help="New private trial directory")
+    prepare.add_argument("--worktree", type=Path, required=True)
+    prepare.add_argument("--run", required=True, help="Exact run created separately in the local Orca runtime")
+    prepare.add_argument("--five-hour", choices=("wait", "failover"), default=supervised.QUOTA_POLICY["five_hour"],
+                         help="Five-hour quota policy for this disposable trial")
+    supervised_check = commands.add_parser("supervised-check", help="Read Orca evidence for an exact preset trial")
+    supervised_check.add_argument("--trial", type=Path, required=True)
+    supervised_check.add_argument("--run", required=True)
+    supervised_check.add_argument("--source", required=True)
+    phase = supervised_check.add_mutually_exclusive_group()
+    phase.add_argument("--retry-reason", choices=("safe_boundary", "context_exhausted", "quota_denied"))
+    phase.add_argument("--replacement")
+    for name in ("live-quota", "live-resume", "live-start", "live-continue"):
         command = commands.add_parser(name)
-        command.add_argument("--five-hour", choices=("wait", "failover"), default="wait")
-        command.add_argument("--weekly", choices=("wait", "failover"), default="failover")
-        if name != "live-quota":
+        if name != "live-continue":
+            command.add_argument("--five-hour", choices=("wait", "failover"), default="wait")
+            command.add_argument("--weekly", choices=("wait", "failover"), default="failover")
+        if name in ("live-start", "live-resume"):
             command.add_argument("--task-file", type=Path, required=True)
             command.add_argument("--checkpoint-file", type=Path, required=True)
-    commands.choices["live-start"].add_argument("--provider", choices=live.MODELS, required=True)
+        if name != "live-quota":
+            command.add_argument("--watch-seconds", type=int, default=0,
+                                 help="Keep watching a quota wait for up to this many seconds")
+    start = commands.choices["live-start"]
+    start.add_argument("--provider", choices=live.MODELS, required=True)
+    start.add_argument("--single-worker", action="store_true",
+                       help="Use only the selected worker provider for this standalone task")
+    start.add_argument("--probe-muse", action="store_true",
+                       help="Allow a primary Muse probe and one retry after a reported reset if quota stays unknown")
     resume = commands.choices["live-resume"]
     resume.add_argument("--from-provider", choices=live.MODELS, required=True)
     resume.add_argument("--reason", choices=("safe_boundary", "context_exhausted", "quota_denied"),
@@ -101,19 +143,36 @@ def main():
         if args.command == "live-orca-check":
             emit(orca_source.verify(args.dispatch, args.from_provider))
             return
-        if args.command in ("live-quota", "live-resume", "live-start"):
-            policy = {"five_hour": args.five_hour, "weekly": args.weekly}
+        if args.command == "supervised-check":
+            emit(supervised.check(args.trial, args.run, args.source,
+                                  replacement_id=args.replacement, retry_reason=args.retry_reason))
+            return
+        if args.command in ("live-quota", "live-resume", "live-start", "live-continue"):
             if args.command == "live-quota":
+                policy = {"five_hour": args.five_hour, "weekly": args.weekly}
                 with tempfile.TemporaryDirectory() as cwd:
                     emit({provider: live.observe(provider, cwd, policy) for provider in live.MODELS})
                 return
             if args.state is None:
                 raise Hold("Provide --state with a private directory for this checkpoint")
-            provider, reason = ((args.provider, "start") if args.command == "live-start"
-                                else (args.from_provider, args.reason))
-            emit(live.run(args.state, args.task_file.read_text(encoding="utf-8"),
-                          args.checkpoint_file.read_text(encoding="utf-8"), policy, provider, reason,
-                          source_dispatch=getattr(args, "orca_dispatch", None)))
+            if args.watch_seconds < 0:
+                raise Hold("--watch-seconds must be zero or positive")
+            if args.command == "live-continue":
+                run_once = partial(live.run, args.state)
+            else:
+                policy = {"five_hour": args.five_hour, "weekly": args.weekly}
+                provider, reason = ((args.provider, "start") if args.command == "live-start"
+                                    else (args.from_provider, args.reason))
+                if getattr(args, "single_worker", False):
+                    policy["single_worker"] = True
+                if getattr(args, "probe_muse", False):
+                    if provider != "muse":
+                        raise Hold("--probe-muse applies only when the starting provider is Muse")
+                    policy["probe_muse"] = True
+                run_once = partial(live.run, args.state, args.task_file.read_text(encoding="utf-8"),
+                                   args.checkpoint_file.read_text(encoding="utf-8"), policy, provider, reason,
+                                   source_dispatch=getattr(args, "orca_dispatch", None))
+            emit(live.watch(run_once, args.watch_seconds) if args.watch_seconds else run_once())
             return
         if args.command == "policy":
             if args.policy == "validate":
@@ -160,6 +219,27 @@ def main():
         fx = FixtureAdapters()
         dc = Controller(state, fx, time.time)
         try:
+            if args.command == "supervised-prepare":
+                emit(supervised.prepare(dc, args.task, args.trial, args.run, args.worktree, five_hour=args.five_hour))
+                return
+            if args.command == "prepare-demo":
+                dc.install_policy(defaults())
+                dc.admit(fx.owner, "preset-demo", "fixture-item", "fixture/presets", ["Fixture routing verified"])
+                dc.prepare_slice(fx.owner, "preset-demo-slice", "fixture issue", "ID",
+                                 "fixture/worktree", "fixture-branch", "fixture-env", single_worker=args.single_worker)
+                emit(read_snapshot(state))
+                return
+            if args.command == "preset-apply":
+                emit({"mode": "dry_run", "binding": dc.apply_preset(fx.owner, read_assignment_json(args.file)),
+                      "status": "fixture_configured"})
+                return
+            if args.command == "fixture-launch":
+                if not dc.policy():
+                    raise Hold("Prepare a fixture ledger first")
+                fx.mark_ready(dc.policy()["body"], time.time())
+                # Never imply the in-memory receipt is a provider/Orca launch.
+                emit({"mode": "dry_run", "dispatch": dc.launch(args.task)})
+                return
             if args.command == "policy":
                 if dc.policy() is None:
                     dc.install_policy(defaults())

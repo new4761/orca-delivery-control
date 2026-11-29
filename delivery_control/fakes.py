@@ -65,6 +65,7 @@ class FixtureAdapters:
         self.counts["start"] += 1
         receipt = {
             "dispatch": intent["id"], "task": intent["task_id"], "epoch": intent["epoch"],
+            "policy_revision": intent["policy_revision"],
             "model": binding["provider_model_id"], "provider": binding["provider_hint"],
             "effort": "medium" if self.wrong_effort else binding["effort"],
             "account": binding["account_ref"], "host": binding["host_ref"],
@@ -97,6 +98,7 @@ class FixtureAdapters:
     def clear_proof(self, old, continuation, fresh_context):
         proof = {
             "old_dispatch": old["id"], "old_context": old["context"], "context": fresh_context,
+            "policy_revision": old["policy_revision"],
             "worktree": old["worktree"], "boundary": "clear:" + continuation,
             "turn": "turn:" + fresh_context, "host": old["binding"]["host_ref"],
             "account": old["binding"]["account_ref"], "model": old["binding"]["provider_model_id"],
