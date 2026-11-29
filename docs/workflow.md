@@ -43,4 +43,4 @@ Expected result is `COMPLETED` with two context rotations, one merge, one deploy
 
 ## Local and native scope
 
-The local Python controller and this guide are the workflow entry point. The Orca sidebar exposes read-only status, policy editing, and fixture routing. Native provider launches, authenticated owner decisions, live handoff, and issue-hook automation are outside this fixture release.
+The local Python controller and this guide are the fixture workflow entry point. The Orca sidebar exposes read-only status, policy editing, and fixture routing. The repository also has an opt-in [live CLI for isolated text tasks](../README.md#resume-an-isolated-task-with-live-providers). Bot Home Chats and issue-hook automation use their own execution and delivery gates.

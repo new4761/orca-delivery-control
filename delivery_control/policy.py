@@ -143,6 +143,19 @@ def signal_for(row, observations):
     return reason, max(deadlines) if deadlines else None
 
 
+def routing_observations(observations, now):
+    # An expired newer observation must still shadow older readiness in the same scope.
+    valid = []
+    for item in observations:
+        if valid_observation(item, now):
+            valid.append(item)
+        elif isinstance(item, dict) and finite(item.get("expires")) and item["expires"] <= now:
+            stale = dict(item, status="stale", expires=now+1, retry_at=None)
+            if valid_observation(stale, now):
+                valid.append(stale)
+    return valid
+
+
 def route(policy, role, observations, now, *, runnable=True, preferred=None):
     trace = []
 
@@ -157,15 +170,7 @@ def route(policy, role, observations, now, *, runnable=True, preferred=None):
     rows = policy["roles"][role]["models"]
     if preferred:
         rows = [r for r in rows if r["alias"] == preferred]
-    # Keep expired newer observations in scope so they cannot reveal older readiness.
-    valid = []
-    for item in observations:
-        if valid_observation(item, now):
-            valid.append(item)
-        elif isinstance(item, dict) and finite(item.get("expires")) and item["expires"] <= now:
-            stale = dict(item, status="stale", expires=now+1, retry_at=None)
-            if valid_observation(stale, now):
-                valid.append(stale)
+    valid = routing_observations(observations, now)
     rechecks = []
     for row in rows:
         alias = row["alias"]

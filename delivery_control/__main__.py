@@ -1,4 +1,4 @@
-"""Disposable fixture entry points. No live command or remote adapter is provided."""
+"""Local fixture and isolated provider runner entry points."""
 import argparse
 import json
 import os
@@ -11,6 +11,7 @@ import time
 from .controller import Controller
 from .fakes import FixtureAdapters
 from .handoff import build_handoff, markdown
+from . import live, orca_source
 from .policy import bind_fixture, defaults, route, validate
 from .scenario import exercise
 from .snapshot import read_snapshot
@@ -45,7 +46,7 @@ def write_private(path, payload):
 
 
 def parse():
-    parser = argparse.ArgumentParser(prog="delivery-control", description="Local fixture controller and policy tools")
+    parser = argparse.ArgumentParser(prog="delivery-control", description="Local delivery controller and policy tools")
     parser.add_argument("--state", type=Path, help="Private disposable state directory")
     commands = parser.add_subparsers(dest="command", required=True)
     demo = commands.add_parser("demo", help="Run the disposable scenario in a fresh state directory")
@@ -54,6 +55,25 @@ def parse():
     status.add_argument("--json", action="store_true")
     status.add_argument("--output", type=Path)
     commands.add_parser("history")
+    source = commands.add_parser("live-orca-check", help="Check whether a local Orca worker has exited")
+    source.add_argument("--dispatch", required=True)
+    source.add_argument("--from-provider", choices=live.MODELS, required=True)
+    for name in ("live-quota", "live-resume", "live-start"):
+        command = commands.add_parser(name)
+        command.add_argument("--five-hour", choices=("wait", "failover"), default="wait")
+        command.add_argument("--weekly", choices=("wait", "failover"), default="failover")
+        if name != "live-quota":
+            command.add_argument("--task-file", type=Path, required=True)
+            command.add_argument("--checkpoint-file", type=Path, required=True)
+    commands.choices["live-start"].add_argument("--provider", choices=live.MODELS, required=True)
+    resume = commands.choices["live-resume"]
+    resume.add_argument("--from-provider", choices=live.MODELS, required=True)
+    resume.add_argument("--reason", choices=("safe_boundary", "context_exhausted", "quota_denied"),
+                        required=True)
+    stopped = resume.add_mutually_exclusive_group(required=True)
+    stopped.add_argument("--source-stopped", action="store_true",
+                         help="Confirm the source executor has stopped and the checkpoint is safe to resume")
+    stopped.add_argument("--orca-dispatch", help="Verify source exit through this Mac's Orca orchestration runtime")
     handoff = commands.add_parser("handoff", help="Read the exact goal and checkpoint for a fresh session")
     handoff.add_argument("--goal", required=True)
     handoff.add_argument("--json", action="store_true")
@@ -78,6 +98,23 @@ def parse():
 def main():
     args = parse()
     try:
+        if args.command == "live-orca-check":
+            emit(orca_source.verify(args.dispatch, args.from_provider))
+            return
+        if args.command in ("live-quota", "live-resume", "live-start"):
+            policy = {"five_hour": args.five_hour, "weekly": args.weekly}
+            if args.command == "live-quota":
+                with tempfile.TemporaryDirectory() as cwd:
+                    emit({provider: live.observe(provider, cwd, policy) for provider in live.MODELS})
+                return
+            if args.state is None:
+                raise Hold("Provide --state with a private directory for this checkpoint")
+            provider, reason = ((args.provider, "start") if args.command == "live-start"
+                                else (args.from_provider, args.reason))
+            emit(live.run(args.state, args.task_file.read_text(encoding="utf-8"),
+                          args.checkpoint_file.read_text(encoding="utf-8"), policy, provider, reason,
+                          source_dispatch=getattr(args, "orca_dispatch", None)))
+            return
         if args.command == "policy":
             if args.policy == "validate":
                 policy = validate(read_json(args.file))
@@ -152,7 +189,7 @@ def main():
     except KeyboardInterrupt:
         return
     except (Hold, OSError, ValueError, KeyError, sqlite3.Error) as exc:
-        raise SystemExit(f"Fixture controller: {exc}") from exc
+        raise SystemExit(f"Delivery Control: {exc}") from exc
 
 
 if __name__ == "__main__":

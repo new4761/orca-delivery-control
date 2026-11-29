@@ -91,6 +91,35 @@ try {
     }
   }
 
+  const snapshot = JSON.parse(await readFile(new URL("../fixtures/overview.json", import.meta.url), "utf8"));
+  snapshot.observed_at = "2026-01-02T01:30:00Z";
+  snapshot.observed_ts = Date.parse(snapshot.observed_at) / 1000;
+  const [provider] = snapshot.providers;
+  const [model] = provider.models;
+  model.observed = snapshot.observed_ts;
+  model.reset = snapshot.observed_ts + 3600;
+  snapshot.history[0].ts = snapshot.observed_ts;
+  for (const [timezoneId, date, observed, recheck] of [
+    ["Asia/Bangkok", "2 Jan", "08:30 GMT+7", "09:30 GMT+7"],
+    ["America/Los_Angeles", "1 Jan", "17:30 GMT-8", "18:30 GMT-8"],
+  ]) {
+    const local = await chrome.newContext({locale:"en-GB", timezoneId});
+    const panel = await local.newPage();
+    await panel.goto(url.href);
+    await panel.getByRole("button", {name:"Import status", exact:true}).click();
+    await panel.getByLabel("Snapshot JSON").fill(JSON.stringify(snapshot));
+    await panel.getByRole("button", {name:"Read snapshot"}).click();
+    assert.ok((await panel.locator("header .brand-content p").textContent()).endsWith(date + " · " + observed));
+    await panel.getByRole("button", {name:"Providers", exact:true}).click();
+    const modelDetails = panel.locator("details").filter({hasText:model.alias});
+    await modelDetails.locator("summary").click();
+    await modelDetails.getByText(date + " · " + recheck, {exact:true}).waitFor();
+    await panel.getByRole("button", {name:"History", exact:true}).click();
+    await panel.locator("main article").getByText(observed, {exact:true}).waitFor();
+    await local.close();
+    console.log("Local time", timezoneId, "overview date, provider recheck and history");
+  }
+
   const context = await chrome.newContext({ viewport:{width:360,height:800} });
   const page = await context.newPage();
   await page.goto(url.href);

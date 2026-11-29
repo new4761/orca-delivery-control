@@ -11,12 +11,16 @@ const clone = value => JSON.parse(JSON.stringify(value));
 const label = value => String(value || "Unknown").toLowerCase().replaceAll("_", " ")
   .replace(/\b(ci|pr|api)\b/g, acronym => acronym.toUpperCase())
   .replace(/^./, char => char.toUpperCase());
-const shortTime = value => value ? new Date(value * 1000).toLocaleTimeString([], {
-  hour: "2-digit", minute: "2-digit", timeZone: "UTC"
-}) + " UTC" : "Unknown";
-const timestamp = value => value ? new Date(value * 1000).toLocaleDateString([], {
-  month: "short", day: "numeric", timeZone: "UTC"
-}) + " · " + shortTime(value) : "Unknown";
+const localTime = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit", minute: "2-digit", timeZoneName: "short"
+});
+const localDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+function timestamp(value, withDate = true) {
+  const date = new Date(value * 1000);
+  if (!Number.isFinite(value) || !Number.isFinite(date.getTime())) return "Unknown";
+  const clock = localTime.format(date);
+  return withDate ? localDate.format(date) + " · " + clock : clock;
+}
 const age = value => value == null ? "Unknown" : Math.floor(value / 3600) + "h " + Math.floor(value / 60 % 60) + "m";
 
 let page = "Overview", role = "leader", view = defaults.fixture, imported = false;
@@ -361,7 +365,7 @@ function providers() {
         const asOf = imported ? Date.now()/1000 : view.observed_ts;
         const status = model.expires <= asOf ? "Stale" : label(model.status);
         return details(model.alias || model.model, fields([["Availability", status], ["Observed", timestamp(model.observed)],
-          ["Quota scope", model.scope || "Unknown"], ["Recheck", model.reset ? timestamp(model.reset) : "Unknown"], ["Remaining", "Unknown"]]));
+          ["Quota scope", model.scope || "Unknown"], ["Recheck", timestamp(model.reset)], ["Remaining", "Unknown"]]));
       }) : small("No scoped observation available.")))];
 }
 const titles = {
@@ -384,7 +388,7 @@ function history() {
         });
     }))),
     entries.length ? card(entries.map(event => el("article", "event",
-      el("div", "between", el("h3", "", titles[event.event] || label(event.event)), small(shortTime(event.ts))),
+      el("div", "between", el("h3", "", titles[event.event] || label(event.event)), small(timestamp(event.ts, false))),
       small([event.detail.bot, event.detail.model, event.detail.reason && label(event.detail.reason)].filter(Boolean).join(" · ") || event.target),
       details("Evidence receipt", fields([["Target", event.target], ["Previous model", event.detail.previous],
         ["Checkpoint", event.detail.checkpoint], ["Digest", event.digest]]))))) :

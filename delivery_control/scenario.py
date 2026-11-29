@@ -13,12 +13,6 @@ def exercise(directory, *, overview_only=False):
     dc = Controller(directory, adapters, clock)
     policy = bind_fixture(defaults())
 
-    def replace(dispatch, reason, alias):
-        dc.hold_context(dispatch["id"], reason)
-        need(dc.fence(dispatch["id"]), "Fixture did not prove stop")
-        adapters.update_alias(alias, clock(), "exhausted", retry_at=clock()+7200)
-        return dc.launch(dispatch["task_id"])
-
     def rotate(dispatch, role, reason):
         continuation = dc.hold_context(dispatch["id"], reason)
         need(dc.fence(dispatch["id"]), "Fixture did not prove stop")
@@ -45,8 +39,14 @@ def exercise(directory, *, overview_only=False):
         dc.wait("owner", "Approve checkout scope")
         dc.launch(leader["task_id"])
         dc.clear_owner_wait(adapters.owner, "Approve checkout scope")
-        leader = replace(leader, "quota", "Astra 6.2")
-        worker = replace(worker, "quota", "Terra 6.1")
+        clock.advance(1)
+        for dispatch in [leader, worker]:
+            adapters.update_alias(dispatch["model"], clock(), "exhausted", retry_at=clock()+7200)
+        dc.check_once()
+        leader = dc.last_dispatch(leader["task_id"])
+        worker = dc.last_dispatch(worker["task_id"])
+        need(leader["state"] == worker["state"] == "live" and leader["epoch"] == worker["epoch"] == 2,
+             "Fixture quota failover did not resume both tasks")
         replacement = [leader["model"], worker["model"]]
         if overview_only:
             dc.hold_context(worker["id"], "early")
@@ -54,7 +54,6 @@ def exercise(directory, *, overview_only=False):
             dc.implementation_verified(adapters.owner, {"tests": "passed", "diff": "fixture-diff-b", "actions": []})
             dc.set_pr(target, "head-b", "base", ["required-build"])
             dc.wait("ci", "PR #101 · head-b")
-            dc.check_once()
             return {"goal": "WAITING_EXTERNAL", "counts": dict(adapters.counts)}
         leader = rotate(leader, "leader", "early")
         worker = rotate(worker, "worker", "context")

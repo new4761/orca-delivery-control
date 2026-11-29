@@ -339,6 +339,84 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(self.dc.check_once()["status"], "observed")
         self.assertEqual(self.adapters.counts["poll"], 2)
 
+    def test_watchdog_switches_provider_after_verified_stop(self):
+        leader, worker = self.launch_both()
+        evidence = {"tests": ["worker tests passed"]}
+        checkpoint = self.dc.checkpoint(worker["id"], evidence)
+        self.adapters.update_alias(worker["model"], self.clock(), "exhausted")
+        self.adapters.stop_confirmed = False
+        self.dc.check_once()
+        continuation = self.dc.continuation_for(worker["id"])
+        self.assertEqual(continuation["checkpoint_id"], checkpoint)
+        self.assertEqual(self.dc.dispatch(worker["id"])["state"], "fence_pending")
+        self.assertEqual(self.adapters.counts["start"], 2)
+
+        self.adapters.stop_confirmed = True
+        self.adapters.lose_start = True
+        self.clock.advance(15)
+        self.dc.check_once()
+        attempted = self.dc.last_dispatch(self.worker)
+        self.assertEqual(attempted["state"], "unknown")
+        self.assertEqual(attempted["binding"]["provider_hint"], "muse")
+        self.assertEqual(attempted["worktree"], worker["worktree"])
+        self.assertEqual(self.dc.continuation(continuation["id"])["state"], "held")
+        self.assertFalse(self.dc.accept_result(worker["id"], evidence))
+
+        self.restart()
+        receipt = self.adapters.starts[attempted["id"]]
+        receipt["resume_checkpoint"] = "wrong-checkpoint"
+        self.clock.advance(15)
+        self.dc.check_once()
+        self.assertEqual(self.dc.last_dispatch(self.worker)["state"], "unknown")
+        self.assertEqual(self.dc.continuation(continuation["id"])["state"], "held")
+
+        receipt["resume_checkpoint"] = checkpoint
+        self.clock.advance(15)
+        self.dc.check_once()
+        replacement = self.dc.last_dispatch(self.worker)
+        self.assertEqual(replacement["id"], attempted["id"])
+        self.assertEqual(replacement["state"], "live")
+        self.assertEqual(replacement["receipt"]["resume_checkpoint"], checkpoint)
+        self.assertEqual(self.dc.continuation(continuation["id"])["claimed_by"], replacement["id"])
+        followup = self.dc.continuation(self.dc.hold_context(replacement["id"], "early"))
+        self.assertEqual(followup["evidence"], evidence)
+        self.assertEqual(self.dc.last_dispatch(self.leader)["id"], leader["id"])
+        self.assertEqual(self.adapters.counts["start"], 3)
+
+    def test_watchdog_waits_for_the_next_available_provider(self):
+        _, worker = self.launch_both()
+        for row in self.policy["roles"]["worker"]["models"]:
+            self.adapters.update_alias(row["alias"], self.clock(), "exhausted", retry_at=self.clock()+120)
+        self.dc.check_once()
+        self.assertEqual(self.dc.last_dispatch(self.worker)["state"], "fenced")
+        self.assertEqual(self.dc.status()["wait"]["reason"], "WAIT_ALL_UNAVAILABLE")
+        self.assertEqual(self.adapters.counts["start"], 2)
+
+        self.clock.advance(15)
+        self.adapters.update_alias("Muse Spark 1.3", self.clock(), "ready")
+        self.dc.check_once()
+        self.assertEqual(self.dc.last_dispatch(self.worker)["model"], "Muse Spark 1.3")
+        self.assertIsNone(self.dc.status()["wait"])
+        self.clock.advance(15)
+        self.dc.check_once()
+        self.assertEqual(self.adapters.counts["stop"], 1)
+        self.assertEqual(self.adapters.counts["start"], 3)
+
+    def test_watchdog_requires_scoped_exhaustion_and_respects_delivery_wait(self):
+        _, worker = self.launch_both()
+        self.adapters.update_alias(worker["model"], self.clock(), "exhausted")
+        self.adapters.observations[worker["model"]]["host"] = "unrelated-host"
+        self.dc.check_once()
+        self.assertEqual(self.dc.last_dispatch(self.worker)["state"], "live")
+
+        self.dc.wait("ci", "PR#1@head")
+        self.clock.advance(15)
+        self.adapters.update_alias(worker["model"], self.clock(), "exhausted")
+        self.dc.check_once()
+        self.assertEqual(self.dc.last_dispatch(self.worker)["state"], "live")
+        self.assertEqual(self.adapters.counts["stop"], 0)
+        self.assertEqual(self.adapters.counts["start"], 2)
+
     def test_verified_mutation_cannot_repeat_in_new_epoch(self):
         _, worker = self.launch_both()
         args = {"parent": "p", "tree": "tree", "message": "m"}

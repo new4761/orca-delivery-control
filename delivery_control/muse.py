@@ -1,0 +1,70 @@
+"""A single isolated Muse turn using its installed MSP protocol."""
+
+from pathlib import Path
+import secrets
+import time
+from uuid import UUID
+
+from .stdio import connect
+from .store import Hold
+
+
+def command_id():
+    # MSP idempotency keys must be UUIDv7. Python 3.9 has no UUIDv7 generator.
+    raw = bytearray(secrets.token_bytes(16))
+    raw[:6] = (time.time_ns() // 1_000_000).to_bytes(6, "big")
+    raw[6] = raw[6] & 0x0f | 0x70
+    raw[8] = raw[8] & 0x3f | 0x80
+    return str(UUID(bytes=bytes(raw)))
+
+
+def run_turn(cwd, prompt, model, env, valid_text, *, provider="meta"):
+    command = ["muse", "serve", "--provider", provider, "--preset", "empty", "--no-session-log",
+               "--disable-write", "--disable-shell", "--disable-request-user-input",
+               "--sandbox-network", "restricted", "-c", "run.reminder_roster=[]"]
+    with connect(command, cwd, env, 90, jsonrpc=True) as rpc:
+        rpc.call("initialize", {"clientInfo": {"name": "delivery_control", "version": "0.1.0"}})
+        rpc.notify("initialized")
+        session = rpc.call("session/start", {"commandId": command_id(), "modelId": model,
+                           "workspaceRoot": str(Path(cwd).resolve()), "approvalMode": "denyUnmatched",
+                           "config": {"developerInstructions": "", "mcpServers": {}}})["session"]
+        session_id = session["sessionId"]
+        if session.get("path") != "" or session.get("activeTurnId") is not None:
+            raise Hold("Muse did not open a fresh ephemeral session")
+        submission = command_id()
+        ack = rpc.call("turn/start", {"commandId": submission, "sessionId": session_id,
+                       "input": [{"type": "text", "text": prompt}], "reasoningEffort": "high"})
+        if ack.get("commandId") != submission or ack.get("disposition") != "started" or not ack.get("turnId"):
+            raise Hold("Muse did not acknowledge a fresh turn")
+        turn_id = ack["turnId"]
+        answer = None
+        for _ in range(10000):
+            message = rpc.next_notification()
+            params = message.get("params") or {}
+            if "id" in message or params.get("sessionId") != session_id:
+                continue
+            if message.get("method") == "item/completed":
+                item = params["item"]
+                if (item.get("kind") == "agentMessage" and item.get("turnId") == turn_id
+                        and item.get("messagePhase") != "commentary"):
+                    answer = item.get("text")
+            if message.get("method") == "turn/completed" and params.get("turnId") == turn_id:
+                if params.get("terminal") == "completed" and valid_text(answer):
+                    return {"status": "completed", "text": answer}
+                if params.get("terminal") == "failed":
+                    error = params.get("error") or {}
+                    quota = error.get("quota")
+                    if isinstance(quota, dict):
+                        result = {"status": "quota_denied"}
+                        reset = quota.get("resetsAtMs")
+                        if type(reset) is int and reset / 1000 > time.time():
+                            result["retry_at"] = (reset + 999) // 1000
+                        try:
+                            result["usage"] = rpc.call("usage/read").get("usage")
+                        except (OSError, Hold, ValueError, TimeoutError):
+                            pass  # The typed terminal result survives a failed usage read.
+                        return result
+                    if error.get("kind") == "contextOverflow":
+                        return {"status": "context_exhausted"}
+                break
+        return {"status": "unverified"}

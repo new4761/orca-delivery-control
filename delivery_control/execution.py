@@ -2,7 +2,7 @@
 import json
 
 from .fakes import FixtureAdapters
-from .policy import bind_fixture, canonical, digest, route, valid_observation, validate
+from .policy import bind_fixture, canonical, digest, route, routing_observations, signal_for, valid_observation, validate
 from .store import Hold, Store
 
 TERMINAL = ("CANCELLED", "COMPLETED")
@@ -234,10 +234,12 @@ class Execution:
                                 " WHERE t.role='leader' AND t.active=1 AND d.state='live'")
         return record if record and not self.clock_due(record, self.clock()) else None
 
+    def execution_allowed(self, goal):
+        return (goal and goal["status"] == "WORKING" and not goal["paused"] and not self.gate_wait()
+                and not self.store.one("SELECT id FROM action WHERE state IN ('unknown','dispatching')"))
+
     def runnable(self, goal, task, last):
-        return (goal and goal["status"] == "WORKING" and not goal["paused"] and task and task["active"]
-                and not self.gate_wait() and not self.store.one(
-                    "SELECT id FROM action WHERE state IN ('unknown','dispatching')")
+        return (self.execution_allowed(goal) and task and task["active"]
                 and (not last or last["state"] not in OPEN)
                 and (task["role"] == "leader" or self.live_leader()))
 
@@ -247,7 +249,33 @@ class Execution:
                 self.db.execute("INSERT INTO observation VALUES(?,?,?,?) ON CONFLICT(id) DO NOTHING",
                                 (digest(item), canonical(item), item["observed"], item["expires"]))
 
-    def launch(self, task_id):
+    def advance_quota_failover(self, observations):
+        policy = self.policy()
+        if not policy or not policy["body"]["routing"]["fallback_enabled"]:
+            return
+        signals = routing_observations(observations, self.clock())
+        for task in self.store.rows("SELECT id FROM task WHERE active=1 ORDER BY role,id"):
+            if not self.execution_allowed(self.goal()):
+                return
+            record = self.last_dispatch(task["id"])
+            if not record:
+                continue
+            if record["state"] == "unknown":
+                previous = self.dispatch(f"{task['id']}:{record['epoch']-1}")
+                continuation = self.continuation_for(previous["id"]) if previous else None
+                if continuation and continuation["cause"] == "quota" and self.fx.owns_context(previous):
+                    self.reconcile_launch(record["id"])
+                continue
+            if not self.fx.owns_context(record):
+                continue
+            if record["state"] == "live" and signal_for(record["binding"], signals)[0] == "exhausted":
+                self.hold_context(record["id"], "quota")
+            continuation = self.continuation_for(record["id"])
+            if (continuation and continuation["state"] == "held" and continuation["cause"] == "quota"
+                    and self.fence(record["id"])):
+                self.launch(task["id"], observations=observations)
+
+    def launch(self, task_id, *, observations=None):
         no_work = dict(status="NO_WORK", selected=None)
         with self.store.transaction():
             goal, task, last = self.goal(), self.task(task_id), self.last_dispatch(task_id)
@@ -255,7 +283,8 @@ class Execution:
                 return no_work
             quota_wait = self.store.one(
                 "SELECT * FROM wait WHERE kind='quota' AND target=? AND active=1", task_id)
-            if quota_wait and quota_wait["next_due"] is not None and self.clock() < quota_wait["next_due"]:
+            if (observations is None and quota_wait and quota_wait["next_due"] is not None
+                    and self.clock() < quota_wait["next_due"]):
                 return dict(status=quota_wait["reason"], selected=None, next_due=quota_wait["next_due"])
             continuation = self.continuation_for(last["id"]) if last else None
             if last and (not continuation or continuation["state"] != "held"):
@@ -268,22 +297,27 @@ class Execution:
                 return no_work
             current = self.policy()
             need(current, "Fixture policy is missing")
-            observation = self.fx.read_observations()
-            decision = route(current["body"], task["role"], observation, self.clock())
-            self.store_observations(observation)
+            if observations is None:
+                observations = self.fx.read_observations()
+                self.store_observations(observations)
+            decision = route(current["body"], task["role"], observations, self.clock())
             if decision["status"] != "SELECTED":
-                self.add_wait(goal, "quota", task_id, decision["status"], decision["next_due"])
-                self.audit("route_held", task_id, trace=decision["trace"], next_due=decision["next_due"])
+                if not quota_wait or (quota_wait["reason"], quota_wait["next_due"]) != (
+                        decision["status"], decision["next_due"]):
+                    self.add_wait(goal, "quota", task_id, decision["status"], decision["next_due"])
+                    self.audit("route_held", task_id, trace=decision["trace"], next_due=decision["next_due"])
                 return decision
             self.db.execute("UPDATE wait SET active=0 WHERE active=1 AND kind='quota' AND target=?", (task_id,))
             binding = next(row for row in current["body"]["roles"][task["role"]]["models"]
                            if row["alias"] == decision["selected"])
             intent = self.insert_dispatch(task, binding, current["revision"], 1 if not last else last["epoch"]+1)
+            resume = self.continuation(continuation["id"]) if continuation else None
             self.audit("launch_intent", intent["id"], role=task["role"], bot=task["assignee"],
                        model=intent["model"], previous=last["model"] if last else None, trace=decision["trace"],
-                       task=task_id, host=binding["host_ref"], reason=continuation["cause"] if continuation else "initial")
+                       task=task_id, host=binding["host_ref"], reason=continuation["cause"] if continuation else "initial",
+                       resume_checkpoint=resume["checkpoint_id"] if resume else None)
         try:
-            receipt = self.fx.start(intent, binding)
+            receipt = self.fx.start(intent, binding, resume=resume)
         except TimeoutError:
             receipt = None
         return self.settle_launch(intent["id"], receipt)
@@ -301,13 +335,19 @@ class Execution:
             need(record and record["state"] in ("pending", "unknown"), "Launch no longer pending")
             previous = self.store.one("SELECT id FROM dispatch WHERE task_id=? AND epoch=?",
                                       record["task_id"], record["epoch"]-1)
-            continuation = self.continuation_for(previous["id"]) if previous else None
+            previous_continuation = self.continuation_for(previous["id"]) if previous else None
+            continuation = self.continuation(previous_continuation["id"]) if previous_continuation else None
             goal = self.goal()
             binding = record["binding"]
             expected = dict(dispatch=dispatch_id, task=record["task_id"], epoch=record["epoch"],
                             model=binding["provider_model_id"], provider=binding["provider_hint"],
                             effort=binding["effort"], account=binding["account_ref"], host=binding["host_ref"],
                             worktree=record["worktree"])
+            intent = decoded(self.store.one("SELECT detail FROM history WHERE event='launch_intent' AND target=?",
+                                            dispatch_id))
+            checkpoint = intent["detail"].get("resume_checkpoint") if intent else None
+            if checkpoint:
+                expected["resume_checkpoint"] = checkpoint
             context = receipt.get("context") if isinstance(receipt, dict) else None
             verified = (goal and goal["status"] not in TERMINAL and not goal["paused"] and not self.gate_wait()
                         and not self.store.one("SELECT id FROM action WHERE state IN ('unknown','dispatching')")
@@ -315,7 +355,7 @@ class Execution:
                         and not self.store.one("SELECT id FROM dispatch WHERE context=?", context)
                         and (not previous or continuation and continuation["state"] == "held"))
             if verified:
-                self.own(record, context, receipt, "live")
+                self.own(record, context, receipt, "live", evidence=continuation["evidence"] if continuation else None)
                 if continuation:
                     self.consume(continuation, dispatch_id, receipt)
             else:
@@ -323,12 +363,12 @@ class Execution:
             self.audit("launch_claimed" if verified else "launch_held", dispatch_id, model=record["model"])
             return self.dispatch(dispatch_id)
 
-    def own(self, record, context, receipt, state):
+    def own(self, record, context, receipt, state, *, evidence=None):
         now = self.clock()
         self.runtime_clocks[record["id"]] = (now, getattr(self.clock, "elapsed", None))
         self.db.execute("UPDATE dispatch SET context=?,acquired=?,clock_basis=?,state=?,receipt=? WHERE id=?",
                         (context, now, now, state, canonical(receipt), record["id"]))
-        self.save_checkpoint(record["id"], {}, self.goal(active=True))
+        self.save_checkpoint(record["id"], {} if evidence is None else evidence, self.goal(active=True))
 
     def reconcile_launch(self, dispatch_id):
         return self.settle_launch(dispatch_id, self.fx.read_start(dispatch_id))
@@ -432,7 +472,7 @@ class Execution:
                     "provider_hint", "provider_model_id", "account_ref", "host_ref", "effort")),
                      "Same-model binding changed")
             new = self.insert_dispatch(task, old["binding"], self.pointer("active"), old["epoch"]+1)
-            self.own(new, context, proof, "suspended" if pending_wait else "live")
+            self.own(new, context, proof, "suspended" if pending_wait else "live", evidence=cont["evidence"])
             self.consume(cont, new["id"], proof)
             return self.dispatch(new["id"])
 

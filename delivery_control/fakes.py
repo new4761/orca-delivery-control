@@ -61,7 +61,7 @@ class FixtureAdapters:
         self.adoptions.append({"tasks": tasks, "messages": messages})
         return True
 
-    def start(self, intent, binding):
+    def start(self, intent, binding, *, resume=None):
         self.counts["start"] += 1
         receipt = {
             "dispatch": intent["id"], "task": intent["task_id"], "epoch": intent["epoch"],
@@ -70,6 +70,8 @@ class FixtureAdapters:
             "account": binding["account_ref"], "host": binding["host_ref"],
             "worktree": intent["worktree"], "context": "context:" + intent["id"],
         }
+        if resume:
+            receipt["resume_checkpoint"] = resume["checkpoint_id"]
         self.starts[intent["id"]] = receipt
         if self.on_start:
             self.on_start(intent)
@@ -80,6 +82,11 @@ class FixtureAdapters:
     def read_start(self, dispatch_id):
         self.counts["start_read"] += 1
         return self.starts.get(dispatch_id)
+
+    def owns_context(self, dispatch):
+        receipt = dispatch["receipt"]
+        return bool(receipt and (self.starts.get(dispatch["id"]) == receipt
+                                 or any(proof == receipt for proof in self.clears.values())))
 
     def stop(self, dispatch_id):
         self.counts["stop"] += 1

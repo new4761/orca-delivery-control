@@ -1,4 +1,4 @@
-"""Delivery action guards and read-only fixture watchdog."""
+"""Delivery action guards and the fixture watchdog."""
 from .execution import Execution, Hold, TERMINAL, decoded, need, nonblank
 from .policy import canonical, digest
 
@@ -351,7 +351,7 @@ class Controller(Execution):
         with self.store.transaction():
             self.store_observations(observations)
             self.persist_poll(0, due, now, None)
-        # Polling never launches an executor. Checkpoint a context that crossed its wall/elapsed boundary.
+        self.advance_quota_failover(observations)
         for record in self.store.rows("SELECT id FROM dispatch WHERE state IN ('live','suspended')"):
             if goal["status"] not in TERMINAL and self.context_due(record["id"]):
                 self.hold_context(record["id"], "deadline")
