@@ -1,16 +1,17 @@
-# Standalone ledger presets and session assignments
+# Named failover presets and session assignments
 
 ## Scope
 
 This change implements **actual per-session preset enforcement in the local fixture controller**, not native Orca session binding. The logical session is an existing controller task (goal, slice, role, assignee and worktree) in a particular persistent ledger. Its identity survives provider/context replacement. No live Orca chat IDs are invented.
 
-For presets pinned to live Orca identities, use the [Delivery Control panel](../README.md#assign-a-preset). This guide documents the separate Python ledger.
+Open the local file `panel/index.html?controller` in a browser for this controller rehearsal. In Orca, use **Delivery Control → Tasks → Worker rules** to save a preset and **Dispatch** to apply it. [Live routing](../README.md#start-one-worker-when-leaders-are-out-of-quota)
 
-## Historical fixture-panel walkthrough
+## Try the supported path
 
-The walkthrough below records the former controller panel’s export flow. Current Orca builds package the [native session panel](../README.md#develop-locally). Use the standalone CLI and fixture tests for the Python ledger.
+Use a fresh private state directory and run from the source checkout. The following are local fixture commands; they do not call a real provider or external system. On the owner's Mac, use `rtk` for shell commands. Replace the path placeholder with a fresh disposable directory.
 
 ```sh
+rtk proxy python3 -B ui/build.py
 rtk proxy python3 -B -m delivery_control --state "<private fixture directory>" prepare-demo
 rtk proxy python3 -B -m delivery_control --state "<private fixture directory>" status --json
 ```
@@ -96,7 +97,10 @@ Resume later with an approved disposable trial when Muse can save a checkpoint. 
 ## Tests and local gate
 
 ```sh
+rtk proxy python3 -B ui/build.py
 rtk proxy python3 -B -m unittest discover -s tests
+rtk proxy orca plugin validate . --json
+rtk proxy node tests/browser.mjs
 ```
 
-Run `rtk proxy python3 -B -m unittest discover -s tests` for the standalone controller. See the delivery archive’s evidence/VERIFICATION.md for the historical sandbox results.
+Use the repository's existing browser dependencies and do not install new packages without approval. Optional rendered fixture harness (requires already-installed Python Playwright and Chromium): `rtk proxy python3 -B tests/browser_presets_mock.py`. See evidence/VERIFICATION.md in the delivery archive for sandbox results and limitations.

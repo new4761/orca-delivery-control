@@ -2,13 +2,13 @@
   "manifestVersion": 2,
   "id": "delivery-control",
   "name": "Delivery Control",
-  "version": "0.6.1",
-  "description": "Pin sequential routing presets to Orca sessions.",
+  "version": "0.9.1",
+  "description": "Configure versioned routing and role assignments for Delivery Control.",
   "engines": {
     "orca": ">=1.4.281"
   },
   "execution": "trusted-worker",
-  "main": "worker/index.mjs",
+  "main": "worker/quota.mjs",
   "pluginApi": 1,
   "contributes": {
     "panels": [
@@ -16,25 +16,22 @@
         "id": "delivery-control",
         "title": "Delivery Control",
         "icon": "puzzle",
-        "entry": "ui/panel.tsx",
-        "ui": "components"
+        "entry": "panel/index.html",
+        "ui": "html"
       }
     ],
-    "events": [
+    "statusBarItems": [
       {
-        "on": "agent.status.changed"
+        "id": "delivery-supervisor",
+        "text": "Delivery supervisor",
+        "icon": "activity",
+        "tooltip": "Enrolled Bot worker supervision"
       }
     ]
   },
   "capabilities": [
     {
       "kind": "storage:own"
-    },
-    {
-      "kind": "workspace:read"
-    },
-    {
-      "kind": "agent:read"
     }
   ]
 }

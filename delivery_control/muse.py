@@ -33,6 +33,23 @@ def read_allowance(cwd, env):
     return json.loads(result.stdout)
 
 
+def subscription_catalog(cwd, env):
+    command = ["muse", "serve", "--provider", "meta", "--preset", "empty", "--no-session-log"]
+    with connect(command, cwd, launcher_env(env), 12, jsonrpc=True) as rpc:
+        rpc.call("initialize", {"clientInfo": {"name": "delivery_control", "version": __version__}})
+        rpc.notify("initialized")
+        catalog = rpc.call("model/list", {})
+    if catalog.get("source") != "providerCatalog" or catalog.get("providerId") != "meta":
+        return []
+    return [row for row in catalog.get("models", []) if row.get("providerId") == "meta"
+            and row.get("profileId") == catalog.get("profileId")]
+
+
+def supports_subscription_profile(cwd, env, model, effort):
+    return any(row.get("modelId") == model and effort in (row.get("variants") or [])
+               for row in subscription_catalog(cwd, env))
+
+
 def run_turn(cwd, prompt, model, env, valid_text, *, provider="meta"):
     command = ["muse", "serve", "--provider", provider, "--preset", "empty", "--no-session-log",
                "--disable-write", "--disable-shell", "--disable-request-user-input",

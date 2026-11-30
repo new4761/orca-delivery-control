@@ -104,7 +104,8 @@ def muse_cli_quota(payload, policy, now):
         if not isinstance(row, dict) or row.get("windowDurationMins", minutes) != minutes:
             return {"status": "hold", "reason": "unknown_quota"}
         reset, used = row.get("resetsAtMs"), row.get("usedPercent")
-        if type(reset) is not int or reset <= now * 1000 or not finite(used) or not 0 <= used <= 100:
+        # Muse can report usage above 100% after a turn crosses the allowance.
+        if type(reset) is not int or reset <= now * 1000 or not finite(used) or used < 0:
             return {"status": "hold", "reason": "unknown_quota"}
         windows.append({"minutes": minutes, "used": used, "reset": (reset + 999) // 1000})
     # A partial snapshot can establish exhaustion but not included capacity.

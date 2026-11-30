@@ -39,8 +39,8 @@ python3 -B -m delivery_control --state "$rehearsal_dir" demo
 python3 -B -m delivery_control --state "$rehearsal_dir" handoff --goal fixture-pos-101
 ```
 
-Expected result is `COMPLETED` with two context rotations, one merge, one deploy, and one reconciliation, all simulated. The terminal handoff should say to stop. Inspect the same ledger with `status --json`.
+Expected result is `COMPLETED` with two context rotations, one merge, one deploy, and one reconciliation, all simulated. The terminal handoff should say to stop. Open `panel/index.html?controller` as a local file in a browser. Paste the output of `status --json` from the same ledger into **Overview → Import status**.
 
 ## Local and native scope
 
-The local Python controller and this guide are the fixture workflow entry point. The Orca sidebar has its own native session bindings and preset store. The repository also has an opt-in [live CLI for isolated text tasks](../README.md#resume-an-isolated-task-with-live-providers). Bot Home Chats and issue-hook automation use their own execution and delivery gates.
+The local Python controller and this guide are the fixture workflow entry point. The Orca sidebar exposes read-only status, policy editing, and fixture routing. The repository also has an opt-in [live CLI for isolated text tasks](../README.md#resume-an-isolated-task-with-live-providers). Bot Home Chats and issue-hook automation use their own execution and delivery gates.
