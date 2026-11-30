@@ -190,17 +190,19 @@ def decide_route(current, reason, quota, *, single_worker=False):
             return None
         observed = quota(current)
         return current if observed["status"] == "ready" and reason != "quota_denied" else None
-    if current == "muse" and reason in ("context_exhausted", "safe_boundary"):
+    alternate = "muse" if current == "codex" else "codex"
+    if reason == "context_exhausted":
+        return alternate if quota(alternate)["status"] == "ready" else None
+    if current == "muse" and reason == "safe_boundary":
         if quota("codex")["status"] == "ready":
             return "codex"
-        if reason == "safe_boundary" and quota("muse")["status"] == "ready":
+        if quota("muse")["status"] == "ready":
             return "muse"
         return None
     status = quota(current)["status"]
     if status == "ready" and reason != "quota_denied":
         return current
     if status == "failover":
-        alternate = "muse" if current == "codex" else "codex"
         return alternate if quota(alternate)["status"] == "ready" else None
     return None
 
@@ -305,7 +307,9 @@ def run(directory, task=None, checkpoint=None, policy=None, current=None, reason
             return observations[provider]
 
         def waiting():
-            waiting_on = "codex" if not single_worker and current == "muse" and reason == "context_exhausted" else current
+            waiting_on = current
+            if not single_worker and reason == "context_exhausted":
+                waiting_on = "muse" if current == "codex" else "codex"
             quota_reset = observations.get(waiting_on, {}).get("recheck_at")
             resets = [value for value in (quota_reset, retry_at) if value is not None]
             reset = max(resets, default=None)

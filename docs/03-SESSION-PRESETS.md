@@ -1,22 +1,21 @@
-# Named failover presets and session assignments
+# Standalone ledger presets and session assignments
 
 ## Scope
 
 This change implements **actual per-session preset enforcement in the local fixture controller**, not native Orca session binding. The logical session is an existing controller task (goal, slice, role, assignee and worktree) in a particular persistent ledger. Its identity survives provider/context replacement. No live Orca chat IDs are invented.
 
-Open **Preview** before following the steps below. Preview presets apply to the Python controller ledger. Import the matching controller receipt to verify the assigned version. For live first dispatch, use **This Mac → Failover**. [Live failover](../README.md#start-one-worker-when-leaders-are-out-of-quota)
+For presets pinned to live Orca identities, use the [Delivery Control panel](../README.md#assign-a-preset). This guide documents the separate Python ledger.
 
-## Try the supported path
+## Historical fixture-panel walkthrough
 
-Use a fresh private state directory and run from the source checkout. The following are local fixture commands; they do not call a real provider or external system. On the owner's Mac, use `rtk` for shell commands. Replace the path placeholder with a fresh disposable directory.
+The walkthrough below records the former controller panel’s export flow. Current Orca builds package the [native session panel](../README.md#develop-locally). Use the standalone CLI and fixture tests for the Python ledger.
 
 ```sh
-rtk proxy python3 -B ui/build.py
 rtk proxy python3 -B -m delivery_control --state "<private fixture directory>" prepare-demo
 rtk proxy python3 -B -m delivery_control --state "<private fixture directory>" status --json
 ```
 
-1. Open the generated panel in the approved local preview or existing development installation.
+1. Open the generated panel in a local browser with `?controller` in the URL.
 2. Import the returned status in Overview. In Failover → Presets, name and create a preset from the current draft, configure the ordered model lists and save immutable versions.
 3. In Failover → Sessions, select an actual unstarted session listed by the imported ledger, choose the intended preset, save the assignment, and copy/export its JSON to a local file. Repeat with another session and another preset. The selected policy is not yet applied to execution merely by saving a panel mapping.
 4. Apply each exported assignment, then launch each exact fixture task. Use the task IDs from status, not the labels or invented IDs.
@@ -97,10 +96,7 @@ Resume later with an approved disposable trial when Muse can save a checkpoint. 
 ## Tests and local gate
 
 ```sh
-rtk proxy python3 -B ui/build.py
 rtk proxy python3 -B -m unittest discover -s tests
-rtk proxy orca plugin validate . --json
-rtk proxy node tests/browser.mjs
 ```
 
-Use the repository's existing browser dependencies and do not install new packages without approval. Optional rendered fixture harness (requires already-installed Python Playwright and Chromium): `rtk proxy python3 -B tests/browser_presets_mock.py`. See evidence/VERIFICATION.md in the delivery archive for sandbox results and limitations.
+Run `rtk proxy python3 -B -m unittest discover -s tests` for the standalone controller. See the delivery archive’s evidence/VERIFICATION.md for the historical sandbox results.

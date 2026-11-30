@@ -1,43 +1,25 @@
-"""Build a self-contained sandboxed Orca panel and its direct browser preview."""
-import json
+"""Stage the allowlisted Orca development package."""
+import argparse
 from pathlib import Path
+import shutil
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "ui"
 
 
-def contents():
-    policy = json.loads((ROOT / "delivery_control/default-policy.json").read_text())
-    fixture = json.loads((ROOT / "fixtures/overview.json").read_text())
-    version = json.loads((ROOT / "orca-plugin.json").read_text())["version"]
-    data = json.dumps(dict(policy=policy, fixture=fixture, version=version), ensure_ascii=False).replace("<", "\\u003c")
-    return """<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Delivery Control</title>
-<style>
-""" + (SOURCE / "style.css").read_text() + """
-</style>
-</head>
-<body>
-<div id="app"></div>
-<div id="feedback" role="status" aria-live="polite"></div>
-<script id="defaults" type="application/json">""" + data + """</script>
-<script>
-""" + (SOURCE / "panel.js").read_text() + """
-</script>
-</body>
-</html>
-"""
-
-
-def build():
-    panel = ROOT / "panel/index.html"
-    panel.parent.mkdir(parents=True, exist_ok=True)
-    panel.write_text(contents(), encoding="utf-8")
+def package(destination):
+    destination.mkdir(parents=True, exist_ok=False)
+    assets = [
+        ROOT / "orca-plugin.json", ROOT / "ui/panel.tsx", ROOT / "worker/contracts.d.ts",
+        *sorted((ROOT / "worker").glob("*.mjs")),
+    ]
+    for asset in assets:
+        target = destination / asset.relative_to(ROOT)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(asset, target)
 
 
 if __name__ == "__main__":
-    build()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--package", type=Path, required=True, help="Stage runtime files in a new directory.")
+    args = parser.parse_args()
+    package(args.package)

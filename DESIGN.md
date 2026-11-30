@@ -1,0 +1,5 @@
+# Delivery Control panel
+
+Use Orca’s sidebar theme and system typography. The panel has two persistent top-level buttons, Sessions and Presets. At 360–500 px, keep one column, full-width fields, wrapping action groups and 16 px panel gutters. Use the existing card, row, stack, callout and button primitives with a 4 px spacing scale. Accent indicates the current tab and stage. Muted text describes observed session state and profile support. Use the warning surface for blocked or uncertain states.
+
+Sessions lists the focused workspace first when Orca identifies it. A selected session shows a pinned revision, its ordered stages and an expandable activity log. Manual transfer places the safety and confirmation controls beside the chosen destination. Presets keeps editing inline, with a vertical stage list and accessible move buttons. Save and add controls wrap on narrow screens. Empty, stale, paused, unavailable and reconcile states require explicit text. Light and dark follow the host. Use native form controls and focus rings, with no timed animation.

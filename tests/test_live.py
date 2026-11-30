@@ -17,6 +17,22 @@ def window(minutes, used):
 
 
 class LiveRoutingTests(unittest.TestCase):
+    def test_codex_overflow_waits_for_muse_then_resumes_the_same_checkpoint(self):
+        def quota(provider, *_):
+            if provider == "muse" and clock.return_value < NOW + 60:
+                return {"status": "wait", "recheck_at": NOW + 60}
+            return {"status": "ready"}
+
+        with tempfile.TemporaryDirectory() as state, patch.object(live.time, "time", return_value=NOW) as clock, \
+                patch.object(live, "observe", side_effect=quota), patch.object(live, "turn", side_effect=[
+                    {"status": "context_exhausted"}, {"status": "completed", "text": "done"}]) as turn:
+            pending = live.run(state, "task", "checkpoint", POLICY, "codex", "start")
+            self.assertEqual((pending["status"], pending["retry_at"]), ("waiting", NOW + 60))
+            clock.return_value += 60
+            result = live.run(state)
+            self.assertEqual((result["status"], result["attempts"]), ("completed", ["codex", "muse"]))
+            self.assertEqual(turn.call_args_list[0].args[2], turn.call_args_list[1].args[2])
+
     def test_standalone_worker_stays_pinned_across_quota_wait_and_continue(self):
         with tempfile.TemporaryDirectory() as state, patch.object(live.time, "time", return_value=NOW) as clock, \
                 patch.object(live, "observe", return_value={"status": "failover", "recheck_at": NOW + 120}) as quota, \
