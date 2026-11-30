@@ -74,6 +74,15 @@ class RoutingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate(draft)
 
+    def test_muse_quota_policy_requires_both_supported_actions(self):
+        routing = self.policy["routing"]
+        routing["muse_quota"] = {"five_hour": "failover", "weekly": "wait"}
+        validate(self.policy)
+        for invalid in (None, [], {"five_hour": "wait"}, {"five_hour": "failover", "weekly": "launch"}):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "Muse quota"):
+                routing["muse_quota"] = invalid
+                validate(self.policy)
+
     def test_malformed_or_conflicting_support_cannot_select(self):
         row, *_ = self.policy["roles"]["leader"]["models"]
         ready = self.observation(row)

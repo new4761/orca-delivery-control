@@ -9,6 +9,7 @@ ROLES = ("leader", "worker")
 SKIP = {"exhausted", "outage", "unsupported", "fallback_eligible_cooldown"}
 SIGNALS = SKIP | {"ready", "cooldown", "auth_failure", "unknown", "stale"}
 BASELINE = json.loads(Path(__file__).with_name("default-policy.json").read_text())
+MUSE_QUOTA_DEFAULTS = {"five_hour": "wait", "weekly": "failover"}
 
 
 def canonical(value):
@@ -43,13 +44,18 @@ def validate(policy, *, require_mappings=False):
     mark_error(not isinstance(policy["description"], str), "Invalid policy description")
     routing = policy["routing"]
     required_routing = set(BASELINE["routing"]) - {"single_worker_fallback"}
-    mark_error(not isinstance(routing, dict) or not required_routing <= set(routing) <= set(BASELINE["routing"]),
+    allowed_routing = set(BASELINE["routing"]) | {"muse_quota"}
+    mark_error(not isinstance(routing, dict) or not required_routing <= set(routing) <= allowed_routing,
                "Routing fields must match schema 1")
     for key, expected in BASELINE["routing"].items():
         if key in ("fallback_enabled", "single_worker_fallback"):
             mark_error(type(routing.get(key, expected)) is not bool, f"Invalid {key} flag")
         else:
             mark_error(canonical(routing[key]) != canonical(expected), f"Unsupported routing option: {key}")
+    muse_quota = routing.get("muse_quota", MUSE_QUOTA_DEFAULTS)
+    mark_error(not isinstance(muse_quota, dict) or muse_quota.keys() != MUSE_QUOTA_DEFAULTS.keys()
+               or any(action not in ("wait", "failover") for action in muse_quota.values()),
+               "Muse quota requires wait or failover for both the five-hour and weekly windows")
     roles = policy["roles"]
     mark_error(not isinstance(roles, dict) or set(roles) != set(ROLES), "Invalid role list")
     for role in ROLES:

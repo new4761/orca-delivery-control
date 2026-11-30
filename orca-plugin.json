@@ -2,19 +2,36 @@
   "manifestVersion": 2,
   "id": "delivery-control",
   "name": "Delivery Control",
-  "version": "0.2.0",
-  "description": "Review fixture execution, policy drafts, quota observations and recovery history.",
-  "engines": { "orca": ">=1.4.281" },
-  "execution": "sandboxed-ui",
+  "version": "0.8.0",
+  "description": "Configure versioned routing and role assignments for Delivery Control.",
+  "engines": {
+    "orca": ">=1.4.281"
+  },
+  "execution": "trusted-worker",
+  "main": "worker/quota.mjs",
   "pluginApi": 1,
   "contributes": {
-    "panels": [{
-      "id": "delivery-control",
-      "title": "Delivery Control",
-      "icon": "puzzle",
-      "entry": "panel/index.html",
-      "ui": "html"
-    }]
+    "panels": [
+      {
+        "id": "delivery-control",
+        "title": "Delivery Control",
+        "icon": "puzzle",
+        "entry": "panel/index.html",
+        "ui": "html"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "delivery-failover",
+        "text": "Delivery failover",
+        "icon": "activity",
+        "tooltip": "Local single-worker failover"
+      }
+    ]
   },
-  "capabilities": [{ "kind": "storage:own" }]
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    }
+  ]
 }

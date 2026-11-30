@@ -4,7 +4,7 @@
 
 This change implements **actual per-session preset enforcement in the local fixture controller**, not native Orca session binding. The logical session is an existing controller task (goal, slice, role, assignee and worktree) in a particular persistent ledger. Its identity survives provider/context replacement. No live Orca chat IDs are invented.
 
-The storage-only sidebar is intentionally not an executor. UI changes are local drafts until exported and explicitly applied to the fixture ledger. Fixture verification requires a matching controller receipt imported back into the sidebar. A live-applied state is never shown.
+Open the local file `panel/index.html?controller` in a browser for this controller rehearsal. In Orca, use **Delivery Control → Tasks → Worker rules** to save a preset and **Dispatch** to apply it. [Live routing](../README.md#start-one-worker-when-leaders-are-out-of-quota)
 
 ## Try the supported path
 
@@ -16,7 +16,7 @@ rtk proxy python3 -B -m delivery_control --state "<private fixture directory>" p
 rtk proxy python3 -B -m delivery_control --state "<private fixture directory>" status --json
 ```
 
-1. Open the generated panel in the approved local preview or existing development installation.
+1. Open the generated panel in a local browser with `?controller` in the URL.
 2. Import the returned status in Overview. In Failover → Presets, name and create a preset from the current draft, configure the ordered model lists and save immutable versions.
 3. In Failover → Sessions, select an actual unstarted session listed by the imported ledger, choose the intended preset, save the assignment, and copy/export its JSON to a local file. Repeat with another session and another preset. The selected policy is not yet applied to execution merely by saving a panel mapping.
 4. Apply each exported assignment, then launch each exact fixture task. Use the task IDs from status, not the labels or invented IDs.
@@ -45,9 +45,9 @@ Primary source pinned to the installed version reported by the owner:
 - https://github.com/stablyai/orca/blob/v1.4.281/docs/reference/plugin-host-api.md
 - https://orca.dev/docs/cli/orchestration (public experimental supervised orchestration interface; confirm actual installed help).
 
-In the tagged host contract, `agents.list` requires `agent:read`; session history requires additional worker/history capability. The current `orca-plugin.json` only requests `storage:own`. The documented `agent.launch` and `agent.resume` do not accept model/effort overrides. Terminal launch hooks are not a complete interception mechanism for restored sessions or native chats. The supervised orchestration CLI documents model/effort overrides for dispatched workers and effective launch receipts, but this does not prove arbitrary existing native chats can be assigned and resumed through it.
+In the tagged host contract, `agents.list` requires `agent:read`. Session history requires additional capability. The manifest requests `storage:own` and `trusted-worker` for local quota and supervised worker dispatch. The supervised orchestration CLI supports model and effort overrides on workers. Existing native chats still use their own handoff procedures.
 
-The existing opt-in isolated Muse/Codex text-task runner is unchanged. It is not the new preset controller, and cannot be counted as live preset application. No new plugin capabilities, worker process, provider calls, native chat reset, model switch, live bot configuration or automation were enabled.
+The opt-in isolated Muse/Codex text-task runner has its own quota and checkpoint policy.
 
 On the Mac, read owner rules and inspect the actual checkout first. Read-only discovery:
 
@@ -78,9 +78,9 @@ rtk proxy python3 -B -m delivery_control supervised-check \
   --trial "$trial_directory" --run "$orca_run" --source "$muse_dispatch"
 ```
 
-After the separately approved stop, repeat the check with `--retry-reason safe_boundary` for the controlled trial. `retry_ready` requires the exact failed task, an exited and released source, no other attempt, and confirmed Codex readiness. For a diagnosed quota denial use `--retry-reason quota_denied`. The trial waits on a five-hour limit, allows weekly failover after Codex reports ready, and holds for missing quota evidence. This check reports readiness only.
+In **Failover → Presets**, edit a named Muse-first worker preset. Under **Muse quota in supervised trials**, choose **Wait for reset** or **Switch to Codex if ready** for each quota window. Save a new version and assign it to the unstarted fixture worker. After applying the exported assignment, `supervised-prepare` copies the quota rules from that exact version. Older presets default to waiting for the five-hour reset and allowing weekly fallback. The legacy `--five-hour` flag can supply the five-hour choice when the preset has no quota rules.
 
-Pass `--five-hour failover` to `supervised-prepare` to permit a confirmed five-hour limit to trigger failover for a new trial. The choice is part of the immutable task brief. An unknown quota window still holds, and Codex must report ready before either quota limit can trigger a replacement.
+After the separately approved stop, repeat the check with `--retry-reason safe_boundary` for the controlled trial. `retry_ready` requires the exact failed task, an exited and released source, no other attempt, and confirmed Codex readiness. Use `--retry-reason quota_denied` for a diagnosed quota denial. If both windows are exhausted, the weekly choice controls. An unknown quota window holds. The check reports readiness for an operator-approved retry.
 
 For the approved Codex launch, use the original task, `--retry-of` with the Muse dispatch, the same worktree selector, and the prepared Codex model and effort. Capture the durable launch request ID. Repeat `supervised-check` with `--replacement "$codex_dispatch"` while Codex is active. `handoff_observed` requires exactly the original and replacement attempts, the same pinned brief, and separate acknowledgments of the same checkpoint hash. Check that the source remains fenced during the restore interval. Verify the recorded launch through `request-show`, and after an approved replay with the same request ID, repeat `supervised-check` to confirm there are still exactly two attempts. A missing receipt cannot establish that the original request had no effect.
 
@@ -92,7 +92,7 @@ The owner deferred the end-to-end Muse → Codex trial. Preset assignment, check
 
 The approved stop request also completed. Orca observed the exact Muse worker exit and revoked its dispatch capability. The worker terminal disappeared from the inventory, while Orca's resource record still showed one retained terminal resource. The task had one attempt, and Codex never started.
 
-Resume later with an approved disposable trial when Muse can save a checkpoint. Verify resource release and automatic-resume fencing, then check that Codex reads the same checkpoint under the same pinned preset and that replaying the launch request creates no duplicate. Use `--five-hour failover` if the owner wants to allow a confirmed five-hour limit to trigger a switch in that trial. Keep native preset status unverified until those receipts are captured.
+Resume later with an approved disposable trial when Muse can save a checkpoint. Verify resource release and automatic-resume fencing, then check that Codex reads the same checkpoint under the same pinned preset and that replaying the launch request creates no duplicate. Select **Switch to Codex if ready** for the five-hour limit if the owner wants to allow that switch in the trial. Keep native preset status unverified until those receipts are captured.
 
 ## Tests and local gate
 

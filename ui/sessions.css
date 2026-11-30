@@ -1,0 +1,49 @@
+.dc-tabs { display: flex; gap: 3px; background: var(--base); padding: 3px; border-radius: 7px; margin-top: 12px; }
+.dc-tabs button { flex: 1; border: 0; background: transparent; min-height: 34px; }
+.dc-tabs button[aria-current="page"] { background: var(--paper); font-weight: 650; color: var(--accent); border: 1px solid var(--line); }
+.chip-row { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.chip { background: var(--subtle); border-radius: 4px; padding: 3px 6px; font-size: 11px; overflow-wrap: anywhere; }
+.chip-off { opacity: .55; }
+.chip-arrow { color: var(--muted); }
+.summary-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+.metric { font-size: 21px; font-weight: 650; line-height: 1.3; }
+.selected-card { border-color: var(--accent); }
+.session-form textarea { width: 100%; min-width: 0; }
+.session-content input[type="search"] { flex: 1; min-width: 0; min-height: 36px; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--paper); }
+.session-header, .session-content { max-width: 824px; margin-inline: auto; }
+.session-header { padding-bottom: 13px; }
+.session-nav { margin-top: 14px; }
+.session-nav select, .session-form input[type=text], .session-form input[type=number] { min-height: 36px; }
+.session-form { display: grid; gap: 12px; }
+.session-form input[type=text], .session-form input[type=number] {
+  width: 100%; min-width: 0; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--paper);
+}
+.session-card { gap: 10px; }
+.session-form .rank { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.session-form .rank-tools { justify-content: flex-end; }
+.session-form .rank-tools label { display: flex; width: auto; gap: 5px; margin-inline-end: auto; }
+.session-form .rank-tools button { min-width: 42px; min-height: 34px; }
+.session-form .rank-tools input { width: 16px; }
+.session-content ol { margin-block: 0; padding-inline-start: 20px; overflow-wrap: anywhere; }
+.session-content .rank-list { padding: 0; }
+.session-feedback { max-width: 824px; margin: 8px auto 0; padding-inline: 16px; }
+.session-feedback:empty { display: none; }
+.task-content, .task-panel, .task-views { display: grid; gap: 12px; min-width: 0; }
+.task-panel > .tabs { margin: 0; }
+.task-feedback:empty { display: none; }
+.session-content .callout { display: block; }
+.session-modes { display: flex; flex-wrap: wrap; gap: 6px; }
+.session-modes label {
+  display: flex; flex: 1 1 124px; align-items: center; gap: 8px; flex-direction: row-reverse; justify-content: flex-end;
+  min-height: 40px; padding: 5px 9px; border: 1px solid var(--line); border-radius: 7px; cursor: pointer;
+}
+.session-modes label:has(input:checked) { border-color: var(--accent); background: var(--subtle); }
+.session-modes input { accent-color: var(--accent); margin: 0; flex: none; }
+.session-role { border-top: 1px solid var(--line); padding-top: 9px; }
+.session-form legend { padding-inline-end: 7px; font-weight: 650; }
+.session-event { padding-block: 8px; border-bottom: 1px solid var(--line); }
+.session-event:last-child { border: 0; }
+@media (min-width: 570px) {
+  .session-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; align-items: start; }
+  .session-form .rank { grid-template-columns: minmax(0,1fr) auto; align-items: end; }
+}

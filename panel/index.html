@@ -119,675 +119,1833 @@ dialog::backdrop { background: #0a132295; }
 .session-summary { border-top: 1px solid var(--line); padding-top: 9px; }
 .session-summary .pill { justify-self: start; white-space: normal; }
 
+body:has(.rules-form), body:has(#route-worktree) { min-height: 100vh; }
+main, header > .brand, header > .tabs { width: 100%; max-width: 760px; margin-inline: auto; }
+.rules-form { gap: 12px; }
+.rules-form .card { padding: 14px; gap: 11px; }
+.workers { display: grid; list-style: none; padding: 0; margin: 0; }
+.worker-rule { padding: 8px 0 11px; border-bottom: 1px solid var(--line); display: grid; gap: 4px; }
+.worker-rule:last-child { border-bottom: 0; }
+.worker-rule > label, .worker-rule > p { margin-left: 26px; }
+.rule-top { display: flex; align-items: center; gap: 8px; }
+.rank-number { width: 18px; color: var(--muted); font: 12px ui-monospace, monospace; }
+.agent-name, .check-row { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+.agent-name { font-size: 14px; font-weight: 650; }
+.rank-actions { margin-left: auto; display: flex; gap: 5px; }
+.rank-actions button { min-width: 36px; min-height: 36px; font-size: 15px; }
+.check-row { border-top: 1px solid var(--line); padding-top: 10px; }
+.rule-footer { display: flex; gap: 8px; flex-wrap: wrap; }
+.rule-footer button, .tabs button { min-height: 42px; }
+@media (min-width: 650px) {
+  .rules-form { grid-template-columns: minmax(180px,.8fr) minmax(280px,1.3fr); align-items: start; }
+}
+.dc-tabs { display: flex; gap: 3px; background: var(--base); padding: 3px; border-radius: 7px; margin-top: 12px; }
+.dc-tabs button { flex: 1; border: 0; background: transparent; min-height: 34px; }
+.dc-tabs button[aria-current="page"] { background: var(--paper); font-weight: 650; color: var(--accent); border: 1px solid var(--line); }
+.chip-row { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.chip { background: var(--subtle); border-radius: 4px; padding: 3px 6px; font-size: 11px; overflow-wrap: anywhere; }
+.chip-off { opacity: .55; }
+.chip-arrow { color: var(--muted); }
+.summary-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+.metric { font-size: 21px; font-weight: 650; line-height: 1.3; }
+.selected-card { border-color: var(--accent); }
+.session-form textarea { width: 100%; min-width: 0; }
+.session-content input[type="search"] { flex: 1; min-width: 0; min-height: 36px; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--paper); }
+.session-header, .session-content { max-width: 824px; margin-inline: auto; }
+.session-header { padding-bottom: 13px; }
+.session-nav { margin-top: 14px; }
+.session-nav select, .session-form input[type=text], .session-form input[type=number] { min-height: 36px; }
+.session-form { display: grid; gap: 12px; }
+.session-form input[type=text], .session-form input[type=number] {
+  width: 100%; min-width: 0; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--paper);
+}
+.session-card { gap: 10px; }
+.session-form .rank { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.session-form .rank-tools { justify-content: flex-end; }
+.session-form .rank-tools label { display: flex; width: auto; gap: 5px; margin-inline-end: auto; }
+.session-form .rank-tools button { min-width: 42px; min-height: 34px; }
+.session-form .rank-tools input { width: 16px; }
+.session-content ol { margin-block: 0; padding-inline-start: 20px; overflow-wrap: anywhere; }
+.session-content .rank-list { padding: 0; }
+.session-feedback { max-width: 824px; margin: 8px auto 0; padding-inline: 16px; }
+.session-feedback:empty { display: none; }
+.task-content, .task-panel, .task-views { display: grid; gap: 12px; min-width: 0; }
+.task-panel > .tabs { margin: 0; }
+.task-feedback:empty { display: none; }
+.session-content .callout { display: block; }
+.session-modes { display: flex; flex-wrap: wrap; gap: 6px; }
+.session-modes label {
+  display: flex; flex: 1 1 124px; align-items: center; gap: 8px; flex-direction: row-reverse; justify-content: flex-end;
+  min-height: 40px; padding: 5px 9px; border: 1px solid var(--line); border-radius: 7px; cursor: pointer;
+}
+.session-modes label:has(input:checked) { border-color: var(--accent); background: var(--subtle); }
+.session-modes input { accent-color: var(--accent); margin: 0; flex: none; }
+.session-role { border-top: 1px solid var(--line); padding-top: 9px; }
+.session-form legend { padding-inline-end: 7px; font-weight: 650; }
+.session-event { padding-block: 8px; border-bottom: 1px solid var(--line); }
+.session-event:last-child { border: 0; }
+@media (min-width: 570px) {
+  .session-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; align-items: start; }
+  .session-form .rank { grid-template-columns: minmax(0,1fr) auto; align-items: end; }
+}
+
 </style>
 </head>
 <body>
 <div id="app"></div>
 <div id="feedback" role="status" aria-live="polite"></div>
-<script id="defaults" type="application/json">{"policy": {"schema_version": 1, "description": "Proposed inert draft; NOT an Orca config file. Provider hints are unverified.", "revision": 1, "mode": "dry_run", "live_activation_approved": false, "routing": {"strategy": "strict_priority", "fallback_enabled": true, "single_worker_fallback": false, "parallel_fallback": false, "standby_mode": "inactive", "unknown_availability": "hold_and_refresh", "failback": "next_safe_boundary", "temporary_rate_limit": "wait", "auth_failure": "owner_decision", "all_unavailable": "checkpoint_and_wait", "auto_account_switch": false, "auto_spend_credits": false, "api_billing_fallback": false, "allow_unlisted_models": false}, "roles": {"leader": {"max_active_per_goal": 1, "models": [{"rank": 1, "alias": "Astra 6.2", "provider_hint": "codex", "effort": "high", "enabled": true, "mapping_verified": false, "provider_model_id": null, "account_ref": null, "host_ref": null, "quota_bucket_ids": []}, {"rank": 2, "alias": "Sol 6.2", "provider_hint": "codex", "effort": "high", "enabled": true, "mapping_verified": false, "provider_model_id": null, "account_ref": null, "host_ref": null, "quota_bucket_ids": []}, {"rank": 3, "alias": "Wonder 1.0", "provider_hint": "muse", "effort": "high", "enabled": true, "mapping_verified": false, "provider_model_id": null, "account_ref": null, "host_ref": null, "quota_bucket_ids": []}, {"rank": 4, "alias": "Opus 5.5", "provider_hint": "claude", "effort": "high", "enabled": true, "mapping_verified": false, "provider_model_id": null, "account_ref": null, "host_ref": null, "quota_bucket_ids": []}]}, "worker": {"max_active_per_goal": 1, "models": [{"rank": 1, "alias": "Terra 6.1", "provider_hint": "codex", "effort": "high", "enabled": true, "mapping_verified": false, "provider_model_id": null, "account_ref": null, "host_ref": null, "quota_bucket_ids": []}, {"rank": 2, "alias": "Muse Spark 1.3", "provider_hint": "muse", "effort": "high", "enabled": true, "mapping_verified": false, "provider_model_id": null, "account_ref": null, "host_ref": null, "quota_bucket_ids": []}, {"rank": 3, "alias": "Sonnet 5.5", "provider_hint": "claude", "effort": "high", "enabled": true, "mapping_verified": false, "provider_model_id": null, "account_ref": null, "host_ref": null, "quota_bucket_ids": []}]}}, "context": {"max_age_seconds": 14400, "automatic_clear": false, "continuation_storage": "external_durable", "require_checkpoint": true}, "polling": {"local_seconds": 15, "external_seconds": 60, "provider_seconds": 60, "max_backoff_seconds": 900, "continuous_enabled": false, "native_wakes_enabled": false}, "safety": {"external_mutations": "manual_exact_owner_approval", "require_verified_launch_receipt": true, "reconcile_unknown_actions": true, "require_fencing": true}}, "fixture": {"schema_version": 1, "source": "fixture", "mode": "dry_run", "observed_at": "2026-11-29T07:46:28+00:00", "observed_ts": 1795938388.143952, "goal": {"id": "fixture-pos-101", "item": "fixture-item-101", "owner": "ISUS", "scope": "fixture/pos", "phase": "PR_VERIFICATION", "status": "WAITING_EXTERNAL", "item_version": 1, "paused": 0, "target": "fixture/pos#101 · head-b"}, "wait": {"kind": "ci", "target": "PR #101 · head-b", "reason": "PR #101 · head-b", "next_due": null}, "evidence_count": 23, "slots": [{"role": "leader", "bot": "ISUS", "task": "slice-101:leader", "worktree": "fixture/checkout:leader", "model": "Sol 6.2", "acquired": 1795938388.143952, "state": "waiting", "epoch": 2, "context": "context:slice-101:leader:2", "dispatch": "slice-101:leader:2", "last_switch": "quota", "next_eligible": null, "provider": "codex", "effort": "high", "effective": "fixture-sol-6.2", "account": "Fixture account"}, {"role": "worker", "bot": "ID", "task": "slice-101:worker", "worktree": "fixture/checkout", "model": "Muse Spark 1.3", "acquired": 1795938388.143952, "state": "fenced", "epoch": 2, "context": "context:slice-101:worker:2", "dispatch": "slice-101:worker:2", "last_switch": "quota", "next_eligible": null, "provider": "muse", "effort": "high", "effective": "fixture-muse-spark-1.3", "account": "Fixture account"}], "active_revision": 1, "draft_revision": 1, "active_order": {"leader": {"models": [{"alias": "Astra 6.2", "enabled": true}, {"alias": "Sol 6.2", "enabled": true}, {"alias": "Wonder 1.0", "enabled": true}, {"alias": "Opus 5.5", "enabled": true}]}, "worker": {"models": [{"alias": "Terra 6.1", "enabled": true}, {"alias": "Muse Spark 1.3", "enabled": true}, {"alias": "Sonnet 5.5", "enabled": true}]}}, "providers": [{"name": "codex", "models": [{"model": "fixture-terra-6.1", "alias": "Terra 6.1", "scope": "Specific model", "status": "exhausted", "observed": 1795938388.143952, "expires": 1795938688.143952, "reset": 1795945588.143952}, {"model": "fixture-astra-6.2", "alias": "Astra 6.2", "scope": "Specific model", "status": "exhausted", "observed": 1795938388.143952, "expires": 1795938688.143952, "reset": 1795945588.143952}, {"model": "fixture-sol-6.2", "alias": "Sol 6.2", "scope": "Specific model", "status": "ready", "observed": 1795938388.143952, "expires": 1795938688.143952, "reset": null}], "source": "Fixture observation", "account": "Fixture account"}, {"name": "muse", "models": [{"model": "fixture-muse-spark-1.3", "alias": "Muse Spark 1.3", "scope": "Specific model", "status": "ready", "observed": 1795938388.143952, "expires": 1795938688.143952, "reset": null}, {"model": "fixture-wonder-1.0", "alias": "Wonder 1.0", "scope": "Specific model", "status": "ready", "observed": 1795938388.143952, "expires": 1795938688.143952, "reset": null}], "source": "Fixture observation", "account": "Fixture account"}, {"name": "claude", "models": [{"model": "fixture-sonnet-5.5", "alias": "Sonnet 5.5", "scope": "Specific model", "status": "ready", "observed": 1795938388.143952, "expires": 1795938688.143952, "reset": null}, {"model": "fixture-opus-5.5", "alias": "Opus 5.5", "scope": "Specific model", "status": "ready", "observed": 1795938388.143952, "expires": 1795938688.143952, "reset": null}], "source": "Fixture observation", "account": "Fixture account"}], "history": [{"seq": 23, "ts": 1795938388.143952, "event": "wait_started", "target": "PR #101 · head-b", "detail": {"kind": "ci"}, "digest": "264d2ebf19d18a4d95a3080e7c05405f7991aa5e9de426a9d577080257b0abb0"}, {"seq": 22, "ts": 1795938388.143952, "event": "pr_linked", "target": "fixture/pos#101", "detail": {"head": "head-b", "base": "base"}, "digest": "53bfc8482f46f5b0d9fd96c34e9de5ff7457c484e1ee1f3feb9bb2833b49b87f"}, {"seq": 21, "ts": 1795938388.143952, "event": "implementation_verified", "target": "fixture-pos-101", "detail": {}, "digest": "60d0e1e8c8ad5680475dd70d623a2e8f0a2dcfd1fa3b1d0b43152598eca2a7ec"}, {"seq": 20, "ts": 1795938388.143952, "event": "fence_verified", "target": "slice-101:worker:2", "detail": {}, "digest": "c9f5f5509994e2b968dac4416530afef12b214783eaa4b9f4687ce609b463ff2"}, {"seq": 19, "ts": 1795938388.143952, "event": "continuation_held", "target": "slice-101:worker:2", "detail": {"reason": "early", "checkpoint": "slice-101:worker:2:checkpoint:1"}, "digest": "2ebd028d574bab27ce62fdfa1604f33497d1e931e622c6cc52091cd2324cb5a6"}, {"seq": 18, "ts": 1795938388.143952, "event": "launch_claimed", "target": "slice-101:worker:2", "detail": {"model": "Muse Spark 1.3"}, "digest": "320177094c5cc6bfbf145074c965f11ad2933be987d0010f2b1c82cab17a5f9c"}, {"seq": 17, "ts": 1795938388.143952, "event": "continuation_claimed", "target": "slice-101:worker:1:continue", "detail": {"dispatch": "slice-101:worker:2"}, "digest": "a838fdbbda03f29b72b21d2005b37d697dc7731cb0346fe3ada1827f3a98b221"}, {"seq": 16, "ts": 1795938388.143952, "event": "launch_intent", "target": "slice-101:worker:2", "detail": {"role": "worker", "bot": "ID", "model": "Muse Spark 1.3", "previous": "Terra 6.1", "reason": "quota", "task": "slice-101:worker", "host": "fixture-host"}, "digest": "f750327ea21f9b0ac6d20d549c5e1b3ae9e25ea72d0d7d081d4755619ada265a"}, {"seq": 15, "ts": 1795938388.143952, "event": "fence_verified", "target": "slice-101:worker:1", "detail": {}, "digest": "2b7db8a6e23a4a0b8d264af58aa3a4586ac3485501caab0e92c080a326b9ac94"}, {"seq": 14, "ts": 1795938388.143952, "event": "continuation_held", "target": "slice-101:worker:1", "detail": {"reason": "quota", "checkpoint": "slice-101:worker:1:checkpoint:1"}, "digest": "88ebc3d1b82b7f05f03d5208c6be6b66f8f31f6147afd14a36595f9985f2541c"}, {"seq": 13, "ts": 1795938388.143952, "event": "launch_claimed", "target": "slice-101:leader:2", "detail": {"model": "Sol 6.2"}, "digest": "d47975fbf66c71f190433f081388bd02dac2ce8bac653d2bf5cdd2efa9dc04da"}, {"seq": 12, "ts": 1795938388.143952, "event": "continuation_claimed", "target": "slice-101:leader:1:continue", "detail": {"dispatch": "slice-101:leader:2"}, "digest": "de8d867a11691d69c08e25a1d8df50d767b45ebeb05e97f6c406ff482eb982d2"}, {"seq": 11, "ts": 1795938388.143952, "event": "launch_intent", "target": "slice-101:leader:2", "detail": {"role": "leader", "bot": "ISUS", "model": "Sol 6.2", "previous": "Astra 6.2", "reason": "quota", "task": "slice-101:leader", "host": "fixture-host"}, "digest": "d2b288caa2ee2694a01cad65d37e6caf2a101b457257c286a555842d66132db7"}, {"seq": 10, "ts": 1795938388.143952, "event": "fence_verified", "target": "slice-101:leader:1", "detail": {}, "digest": "1c0da6cfae12f6bfe5b1e5f98c7f715effbea3b58f9638f132cf52e25a180225"}, {"seq": 9, "ts": 1795938388.143952, "event": "continuation_held", "target": "slice-101:leader:1", "detail": {"reason": "quota", "checkpoint": "slice-101:leader:1:checkpoint:2"}, "digest": "276e54c80a8cdf53e1dcb8d348d18289b19e771790ad2a03254490014dc5db7c"}, {"seq": 8, "ts": 1795938388.143952, "event": "owner_wait_cleared", "target": "Approve checkout scope", "detail": {}, "digest": "1e885affa743efe2e228656621ee4bd7b47936f5b8932bb05d62d9e38818f015"}, {"seq": 7, "ts": 1795938388.143952, "event": "wait_started", "target": "Approve checkout scope", "detail": {"kind": "owner"}, "digest": "90c022f8619a4f32c60fec19ef9fe3b073e99165f75258dcabfab3353f8f544a"}, {"seq": 6, "ts": 1795938388.143952, "event": "launch_claimed", "target": "slice-101:worker:1", "detail": {"model": "Terra 6.1"}, "digest": "02e6ccccdce0567ac38d06e2e8cd4cbc278e86daf7e8d9af8f581e086678b7fe"}, {"seq": 5, "ts": 1795938388.143952, "event": "launch_intent", "target": "slice-101:worker:1", "detail": {"role": "worker", "bot": "ID", "model": "Terra 6.1", "reason": "initial", "task": "slice-101:worker", "host": "fixture-host"}, "digest": "f9764243fcc849330c6962c73261a0623a19756e3bda76adc15483d39d7b57db"}, {"seq": 4, "ts": 1795938388.143952, "event": "launch_claimed", "target": "slice-101:leader:1", "detail": {"model": "Astra 6.2"}, "digest": "b613a1d0f8a1771aa63114f8a3bbd825074fac38a83d50063f772bad41596035"}, {"seq": 3, "ts": 1795938388.143952, "event": "launch_intent", "target": "slice-101:leader:1", "detail": {"role": "leader", "bot": "ISUS", "model": "Astra 6.2", "reason": "initial", "task": "slice-101:leader", "host": "fixture-host"}, "digest": "13381b5cbdcff4d42c47ba83735e7eb7579f65067a56a9e46c5b6620de8a3a95"}, {"seq": 2, "ts": 1795938388.143952, "event": "slice_prepared", "target": "slice-101", "detail": {}, "digest": "0b66c85983f03522d1b03dc8cb853b2ef8fe7da75dea03ee88b6bc3b14b995bc"}, {"seq": 1, "ts": 1795938388.143952, "event": "goal_admitted", "target": "fixture-pos-101", "detail": {}, "digest": "0e8b5d37faa4a38939a4386849097e6a6d0760f0f6b938b7d597fb9b10a43e29"}], "pending_actions": [], "held_contexts": [{"id": "slice-101:worker:2:continue", "cause": "early", "checkpoint_id": "slice-101:worker:2:checkpoint:1", "context": "context:slice-101:worker:2", "task_id": "slice-101:worker", "phase": "IMPLEMENTATION"}], "poll": {"due": 1795938403.143952, "last_success": 1795938388.143952, "reason": null}}}</script>
+<script id="defaults" type="application/json">{"policy": {"schema_version": 1, "description": "Proposed inert draft; NOT an Orca config file. Provider hints are unverified.", "revision": 1, "mode": "dry_run", "live_activation_approved": false, "routing": {"strategy": "strict_priority", "fallback_enabled": true, "single_worker_fallback": false, "parallel_fallback": false, "standby_mode": "inactive", "unknown_availability": "hold_and_refresh", "failback": "next_safe_boundary", "temporary_rate_limit": "wait", "auth_failure": "owner_decision", "all_unavailable": "checkpoint_and_wait", "auto_account_switch": false, "auto_spend_credits": false, "api_billing_fallback": false, "allow_unlisted_models": false}, "roles": {"leader": {"max_active_per_goal": 1, "models": [{"rank": 1, "alias": "Astra 6.2", "provider_hint": "codex", "effort": "high", "enabled": true, "mapping_verified": false, "provider_model_id": null, "account_ref": null, "host_ref": null, "quota_bucket_ids": []}, {"rank": 2, "alias": "Sol 6.2", "provider_hint": "codex", "effort": "high", "enabled": true, "mapping_verified": false, "provider_model_id": null, "account_ref": null, "host_ref": null, "quota_bucket_ids": []}, {"rank": 3, "alias": "Wonder 1.0", "provider_hint": "muse", "effort": "high", "enabled": true, "mapping_verified": false, "provider_model_id": null, "account_ref": null, "host_ref": null, "quota_bucket_ids": []}, {"rank": 4, "alias": "Opus 5.5", "provider_hint": "claude", "effort": "high", "enabled": true, "mapping_verified": false, "provider_model_id": null, "account_ref": null, "host_ref": null, "quota_bucket_ids": []}]}, "worker": {"max_active_per_goal": 1, "models": [{"rank": 1, "alias": "Terra 6.1", "provider_hint": "codex", "effort": "high", "enabled": true, "mapping_verified": false, "provider_model_id": null, "account_ref": null, "host_ref": null, "quota_bucket_ids": []}, {"rank": 2, "alias": "Muse Spark 1.3", "provider_hint": "muse", "effort": "high", "enabled": true, "mapping_verified": false, "provider_model_id": null, "account_ref": null, "host_ref": null, "quota_bucket_ids": []}, {"rank": 3, "alias": "Sonnet 5.5", "provider_hint": "claude", "effort": "high", "enabled": true, "mapping_verified": false, "provider_model_id": null, "account_ref": null, "host_ref": null, "quota_bucket_ids": []}]}}, "context": {"max_age_seconds": 14400, "automatic_clear": false, "continuation_storage": "external_durable", "require_checkpoint": true}, "polling": {"local_seconds": 15, "external_seconds": 60, "provider_seconds": 60, "max_backoff_seconds": 900, "continuous_enabled": false, "native_wakes_enabled": false}, "safety": {"external_mutations": "manual_exact_owner_approval", "require_verified_launch_receipt": true, "reconcile_unknown_actions": true, "require_fencing": true}}, "fixture": {"schema_version": 1, "source": "fixture", "mode": "dry_run", "observed_at": "2026-11-29T07:46:28+00:00", "observed_ts": 1795938388.143952, "goal": {"id": "fixture-pos-101", "item": "fixture-item-101", "owner": "ISUS", "scope": "fixture/pos", "phase": "PR_VERIFICATION", "status": "WAITING_EXTERNAL", "item_version": 1, "paused": 0, "target": "fixture/pos#101 · head-b"}, "wait": {"kind": "ci", "target": "PR #101 · head-b", "reason": "PR #101 · head-b", "next_due": null}, "evidence_count": 23, "slots": [{"role": "leader", "bot": "ISUS", "task": "slice-101:leader", "worktree": "fixture/checkout:leader", "model": "Sol 6.2", "acquired": 1795938388.143952, "state": "waiting", "epoch": 2, "context": "context:slice-101:leader:2", "dispatch": "slice-101:leader:2", "last_switch": "quota", "next_eligible": null, "provider": "codex", "effort": "high", "effective": "fixture-sol-6.2", "account": "Fixture account"}, {"role": "worker", "bot": "ID", "task": "slice-101:worker", "worktree": "fixture/checkout", "model": "Muse Spark 1.3", "acquired": 1795938388.143952, "state": "fenced", "epoch": 2, "context": "context:slice-101:worker:2", "dispatch": "slice-101:worker:2", "last_switch": "quota", "next_eligible": null, "provider": "muse", "effort": "high", "effective": "fixture-muse-spark-1.3", "account": "Fixture account"}], "active_revision": 1, "draft_revision": 1, "active_order": {"leader": {"models": [{"alias": "Astra 6.2", "enabled": true}, {"alias": "Sol 6.2", "enabled": true}, {"alias": "Wonder 1.0", "enabled": true}, {"alias": "Opus 5.5", "enabled": true}]}, "worker": {"models": [{"alias": "Terra 6.1", "enabled": true}, {"alias": "Muse Spark 1.3", "enabled": true}, {"alias": "Sonnet 5.5", "enabled": true}]}}, "providers": [{"name": "codex", "models": [{"model": "fixture-terra-6.1", "alias": "Terra 6.1", "scope": "Specific model", "status": "exhausted", "observed": 1795938388.143952, "expires": 1795938688.143952, "reset": 1795945588.143952}, {"model": "fixture-astra-6.2", "alias": "Astra 6.2", "scope": "Specific model", "status": "exhausted", "observed": 1795938388.143952, "expires": 1795938688.143952, "reset": 1795945588.143952}, {"model": "fixture-sol-6.2", "alias": "Sol 6.2", "scope": "Specific model", "status": "ready", "observed": 1795938388.143952, "expires": 1795938688.143952, "reset": null}], "source": "Fixture observation", "account": "Fixture account"}, {"name": "muse", "models": [{"model": "fixture-muse-spark-1.3", "alias": "Muse Spark 1.3", "scope": "Specific model", "status": "ready", "observed": 1795938388.143952, "expires": 1795938688.143952, "reset": null}, {"model": "fixture-wonder-1.0", "alias": "Wonder 1.0", "scope": "Specific model", "status": "ready", "observed": 1795938388.143952, "expires": 1795938688.143952, "reset": null}], "source": "Fixture observation", "account": "Fixture account"}, {"name": "claude", "models": [{"model": "fixture-sonnet-5.5", "alias": "Sonnet 5.5", "scope": "Specific model", "status": "ready", "observed": 1795938388.143952, "expires": 1795938688.143952, "reset": null}, {"model": "fixture-opus-5.5", "alias": "Opus 5.5", "scope": "Specific model", "status": "ready", "observed": 1795938388.143952, "expires": 1795938688.143952, "reset": null}], "source": "Fixture observation", "account": "Fixture account"}], "history": [{"seq": 23, "ts": 1795938388.143952, "event": "wait_started", "target": "PR #101 · head-b", "detail": {"kind": "ci"}, "digest": "264d2ebf19d18a4d95a3080e7c05405f7991aa5e9de426a9d577080257b0abb0"}, {"seq": 22, "ts": 1795938388.143952, "event": "pr_linked", "target": "fixture/pos#101", "detail": {"head": "head-b", "base": "base"}, "digest": "53bfc8482f46f5b0d9fd96c34e9de5ff7457c484e1ee1f3feb9bb2833b49b87f"}, {"seq": 21, "ts": 1795938388.143952, "event": "implementation_verified", "target": "fixture-pos-101", "detail": {}, "digest": "60d0e1e8c8ad5680475dd70d623a2e8f0a2dcfd1fa3b1d0b43152598eca2a7ec"}, {"seq": 20, "ts": 1795938388.143952, "event": "fence_verified", "target": "slice-101:worker:2", "detail": {}, "digest": "c9f5f5509994e2b968dac4416530afef12b214783eaa4b9f4687ce609b463ff2"}, {"seq": 19, "ts": 1795938388.143952, "event": "continuation_held", "target": "slice-101:worker:2", "detail": {"reason": "early", "checkpoint": "slice-101:worker:2:checkpoint:1"}, "digest": "2ebd028d574bab27ce62fdfa1604f33497d1e931e622c6cc52091cd2324cb5a6"}, {"seq": 18, "ts": 1795938388.143952, "event": "launch_claimed", "target": "slice-101:worker:2", "detail": {"model": "Muse Spark 1.3"}, "digest": "320177094c5cc6bfbf145074c965f11ad2933be987d0010f2b1c82cab17a5f9c"}, {"seq": 17, "ts": 1795938388.143952, "event": "continuation_claimed", "target": "slice-101:worker:1:continue", "detail": {"dispatch": "slice-101:worker:2"}, "digest": "a838fdbbda03f29b72b21d2005b37d697dc7731cb0346fe3ada1827f3a98b221"}, {"seq": 16, "ts": 1795938388.143952, "event": "launch_intent", "target": "slice-101:worker:2", "detail": {"role": "worker", "bot": "ID", "model": "Muse Spark 1.3", "previous": "Terra 6.1", "reason": "quota", "task": "slice-101:worker", "host": "fixture-host"}, "digest": "f750327ea21f9b0ac6d20d549c5e1b3ae9e25ea72d0d7d081d4755619ada265a"}, {"seq": 15, "ts": 1795938388.143952, "event": "fence_verified", "target": "slice-101:worker:1", "detail": {}, "digest": "2b7db8a6e23a4a0b8d264af58aa3a4586ac3485501caab0e92c080a326b9ac94"}, {"seq": 14, "ts": 1795938388.143952, "event": "continuation_held", "target": "slice-101:worker:1", "detail": {"reason": "quota", "checkpoint": "slice-101:worker:1:checkpoint:1"}, "digest": "88ebc3d1b82b7f05f03d5208c6be6b66f8f31f6147afd14a36595f9985f2541c"}, {"seq": 13, "ts": 1795938388.143952, "event": "launch_claimed", "target": "slice-101:leader:2", "detail": {"model": "Sol 6.2"}, "digest": "d47975fbf66c71f190433f081388bd02dac2ce8bac653d2bf5cdd2efa9dc04da"}, {"seq": 12, "ts": 1795938388.143952, "event": "continuation_claimed", "target": "slice-101:leader:1:continue", "detail": {"dispatch": "slice-101:leader:2"}, "digest": "de8d867a11691d69c08e25a1d8df50d767b45ebeb05e97f6c406ff482eb982d2"}, {"seq": 11, "ts": 1795938388.143952, "event": "launch_intent", "target": "slice-101:leader:2", "detail": {"role": "leader", "bot": "ISUS", "model": "Sol 6.2", "previous": "Astra 6.2", "reason": "quota", "task": "slice-101:leader", "host": "fixture-host"}, "digest": "d2b288caa2ee2694a01cad65d37e6caf2a101b457257c286a555842d66132db7"}, {"seq": 10, "ts": 1795938388.143952, "event": "fence_verified", "target": "slice-101:leader:1", "detail": {}, "digest": "1c0da6cfae12f6bfe5b1e5f98c7f715effbea3b58f9638f132cf52e25a180225"}, {"seq": 9, "ts": 1795938388.143952, "event": "continuation_held", "target": "slice-101:leader:1", "detail": {"reason": "quota", "checkpoint": "slice-101:leader:1:checkpoint:2"}, "digest": "276e54c80a8cdf53e1dcb8d348d18289b19e771790ad2a03254490014dc5db7c"}, {"seq": 8, "ts": 1795938388.143952, "event": "owner_wait_cleared", "target": "Approve checkout scope", "detail": {}, "digest": "1e885affa743efe2e228656621ee4bd7b47936f5b8932bb05d62d9e38818f015"}, {"seq": 7, "ts": 1795938388.143952, "event": "wait_started", "target": "Approve checkout scope", "detail": {"kind": "owner"}, "digest": "90c022f8619a4f32c60fec19ef9fe3b073e99165f75258dcabfab3353f8f544a"}, {"seq": 6, "ts": 1795938388.143952, "event": "launch_claimed", "target": "slice-101:worker:1", "detail": {"model": "Terra 6.1"}, "digest": "02e6ccccdce0567ac38d06e2e8cd4cbc278e86daf7e8d9af8f581e086678b7fe"}, {"seq": 5, "ts": 1795938388.143952, "event": "launch_intent", "target": "slice-101:worker:1", "detail": {"role": "worker", "bot": "ID", "model": "Terra 6.1", "reason": "initial", "task": "slice-101:worker", "host": "fixture-host"}, "digest": "f9764243fcc849330c6962c73261a0623a19756e3bda76adc15483d39d7b57db"}, {"seq": 4, "ts": 1795938388.143952, "event": "launch_claimed", "target": "slice-101:leader:1", "detail": {"model": "Astra 6.2"}, "digest": "b613a1d0f8a1771aa63114f8a3bbd825074fac38a83d50063f772bad41596035"}, {"seq": 3, "ts": 1795938388.143952, "event": "launch_intent", "target": "slice-101:leader:1", "detail": {"role": "leader", "bot": "ISUS", "model": "Astra 6.2", "reason": "initial", "task": "slice-101:leader", "host": "fixture-host"}, "digest": "13381b5cbdcff4d42c47ba83735e7eb7579f65067a56a9e46c5b6620de8a3a95"}, {"seq": 2, "ts": 1795938388.143952, "event": "slice_prepared", "target": "slice-101", "detail": {}, "digest": "0b66c85983f03522d1b03dc8cb853b2ef8fe7da75dea03ee88b6bc3b14b995bc"}, {"seq": 1, "ts": 1795938388.143952, "event": "goal_admitted", "target": "fixture-pos-101", "detail": {}, "digest": "0e8b5d37faa4a38939a4386849097e6a6d0760f0f6b938b7d597fb9b10a43e29"}], "pending_actions": [], "held_contexts": [{"id": "slice-101:worker:2:continue", "cause": "early", "checkpoint_id": "slice-101:worker:2:checkpoint:1", "context": "context:slice-101:worker:2", "task_id": "slice-101:worker", "phase": "IMPLEMENTATION"}], "poll": {"due": 1795938403.143952, "last_success": 1795938388.143952, "reason": null}}, "version": "0.8.0"}</script>
 <script>
-"use strict";
-const root = document.getElementById("app");
-const feedback = document.getElementById("feedback");
-const defaults = JSON.parse(document.getElementById("defaults").textContent);
-const host = window.orca;
-const draftKey = "delivery-control-draft-v1";
-const snapshotKey = "delivery-control-snapshot-v1";
-const presetKey = "delivery-control-presets-v1";
-const names = ["Overview", "Failover", "Providers", "History"];
-const providerNames = { codex: "Codex", muse: "Muse", claude: "Claude" };
-const clone = value => JSON.parse(JSON.stringify(value));
-const label = value => String(value || "Unknown").toLowerCase().replaceAll("_", " ")
-  .replace(/\b(ci|pr|api)\b/g, acronym => acronym.toUpperCase())
-  .replace(/^./, char => char.toUpperCase());
-const localTime = new Intl.DateTimeFormat(undefined, {
-  hour: "2-digit", minute: "2-digit", timeZoneName: "short"
-});
-const localDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
-function timestamp(value, withDate = true) {
-  const date = new Date(value * 1000);
-  if (!Number.isFinite(value) || !Number.isFinite(date.getTime())) return "Unknown";
-  const clock = localTime.format(date);
-  return withDate ? localDate.format(date) + " · " + clock : clock;
-}
-const age = value => value == null ? "Unknown" : Math.floor(value / 3600) + "h " + Math.floor(value / 60 % 60) + "m";
-
-let page = "Overview", role = "leader", view = defaults.fixture, imported = false;
-let draft = clone(defaults.policy), baselineRevision = 0, dirty = false, ready = false, dragging = null;
-let simulation = "healthy", trace = null, filter = {}, busy = false;
-let catalog = {revision:0, presets:[], assignments:[]}, catalogReady = false, catalogBusy = false;
-let editorPreset = "", legacyDraft = clone(defaults.policy), sessionChoice = "", assignChoice = "";
-let failoverView = "presets";
-
-function el(tag, cls, ...children) {
-  const element = document.createElement(tag);
-  if (cls) element.className = cls;
-  for (const child of children.flat(Infinity)) {
-    if (child !== undefined && child !== null && child !== false) element.append(child instanceof Node ? child : String(child));
-  }
-  return element;
-}
-function wrap(...items) { return el("div", "row", items); }
-function card(...items) { return el("section", "card", items); }
-function small(value) { return el("p", "small", value); }
-function mono(value) { return el("p", "mono", value); }
-function pill(text, variant = "") { return el("span", "pill " + variant, text); }
-function line(title, nodes) { return el("div", "section-title", el("h2", "", title), nodes); }
-function notify(text) { feedback.textContent = text; }
-function button(text, invoke, opts = {}) {
-  const item = el("button", opts.cls || "", text);
-  item.type = "button";
-  item.disabled = Boolean(opts.disabled);
-  if (opts.name) {
-    item.setAttribute("aria-label", opts.name);
-    item.title = opts.name;
-  }
-  if (opts.id) item.id = opts.id;
-  item.addEventListener("click", async () => {
-    try { await invoke(); }
-    catch (error) { notify(error instanceof Error ? error.message : "The local operation failed."); }
+function createTaskViews(root, feedback, rehearsal) {
+  "use strict";
+  const defaults = JSON.parse(document.getElementById("defaults").textContent);
+  const host = window.orca;
+  const draftKey = "delivery-control-draft-v1";
+  const snapshotKey = "delivery-control-snapshot-v1";
+  const presetKey = "delivery-control-presets-v1";
+  const museQuotaDefaults = {five_hour:"wait", weekly:"failover"};
+  const names = rehearsal ? ["Overview", "Failover", "Providers", "History"] : ["Routing", "Tasks", "Providers", "History"];
+  const taskLabels = {Routing:"Worker rules", Tasks:"Dispatch", Providers:"Provider usage", History:"Task history"};
+  const providerNames = { codex: "Codex", muse: "Muse", claude: "Claude" };
+  const clone = value => JSON.parse(JSON.stringify(value));
+  const label = value => String(value || "Unknown").toLowerCase().replaceAll("_", " ")
+    .replace(/\b(ci|pr|api)\b/g, acronym => acronym.toUpperCase())
+    .replace(/^./, char => char.toUpperCase());
+  const localTime = new Intl.DateTimeFormat(undefined, {
+    hour: "2-digit", minute: "2-digit", timeZoneName: "short"
   });
-  return item;
-}
-function details(title, content) {
-  return el("details", "stack", el("summary", "", title), content);
-}
-function fields(values) {
-  return el("dl", "detail-grid", values.map(([term, value]) =>
-    el("div", "", el("dt", "", term), el("dd", "", value ?? "Unknown"))));
-}
-function selectField(title, options, selected, change) {
-  const select = el("select", "");
-  for (const [value, title] of options) {
-    const option = el("option", "", title);
-    option.value = value;
-    select.append(option);
+  const localDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+  function timestamp(value, withDate = true) {
+    const date = new Date(value * 1000);
+    if (!Number.isFinite(value) || !Number.isFinite(date.getTime())) return "Unknown";
+    const clock = localTime.format(date);
+    return withDate ? localDate.format(date) + " · " + clock : clock;
   }
-  select.value = selected;
-  select.onchange = () => change(select.value);
-  return el("label", "", el("span", "small", title), select);
-}
-function explain(title, copy) {
-  return el("div", "callout", el("strong", "", title), el("p", "", copy));
-}
-function dialog(title, ...content) {
-  const opener = document.activeElement;
-  const modal = el("dialog", "stack", el("h2", "", title), content);
-  modal.setAttribute("aria-label", title);
-  const close = button("Done", () => modal.close());
-  modal.append(wrap(close));
-  modal.addEventListener("close", () => {
-    modal.remove();
-    if (opener?.isConnected) opener.focus();
-  });
-  document.body.append(modal);
-  modal.showModal();
-}
-function textDialog(title, copy, value) {
-  const text = el("textarea", "");
-  text.value = value;
-  text.readOnly = true;
-  text.rows = 7;
-  const field = el("label", "", small(copy), text);
-  dialog(title, field, button("Select text", () => { text.focus(); text.select(); }));
-}
-async function readLocal(key = draftKey) {
-  if (host?.storage?.get) return host.storage.get(key);
-  return JSON.parse(window.localStorage.getItem(key) || "null");
-}
-async function writeLocal(value, key = draftKey) {
-  if (host?.storage?.set) await host.storage.set(key, value);
-  else window.localStorage.setItem(key, JSON.stringify(value));
-}
-function checkedCatalog(saved) {
-  if (saved == null) return {revision:0, presets:[], assignments:[]};
-  const ids = new Set(), names = new Set(), assignments = new Set();
-  if (!Number.isSafeInteger(saved.revision) || saved.revision < 0 ||
-      !Array.isArray(saved.presets) || !Array.isArray(saved.assignments)) throw new Error("Invalid preset catalog.");
-  for (const p of saved.presets) {
-    if (!p || typeof p.id !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(p.id) ||
-        typeof p.name !== "string" || !p.name.trim() || ids.has(p.id) || names.has(p.name.toLowerCase()) ||
-        !Array.isArray(p.versions) || !p.versions.length ||
-        !p.versions.every((v,i) => v?.version === i+1 &&
-          v.policy?.roles?.leader?.models && v.policy?.roles?.worker?.models)) throw new Error("Invalid or ambiguous preset catalog.");
-    ids.add(p.id); names.add(p.name.toLowerCase());
-  }
-  for (const a of saved.assignments) {
-    const key = JSON.stringify([a?.ledger_id, a?.task_id]);
-    if (!a || typeof a.ledger_id !== "string" || typeof a.task_id !== "string" ||
-        !saved.presets.find(p => p.id === a.preset_id)?.versions.some(v => v.version === a.version) ||
-        assignments.has(key)) throw new Error("Invalid or ambiguous saved session assignment.");
-    assignments.add(key);
-  }
-  return saved;
-}
-async function changeCatalog(mutator) {
-  if (!catalogReady || catalogBusy) throw new Error("Preset storage is not ready.");
-  catalogBusy = true;
-  try {
-    const latest = checkedCatalog(await readLocal(presetKey));
-    if (latest.revision !== catalog.revision || JSON.stringify(latest) !== JSON.stringify(catalog)) {
-      throw new Error("Preset catalog changed. Reload before saving.");
+  const age = value => value == null ? "Unknown" : Math.floor(value / 3600) + "h " + Math.floor(value / 60 % 60) + "m";
+
+  let page = rehearsal ? "Overview" : "Tasks", role = "leader", view = defaults.fixture, imported = false;
+  let draft = clone(defaults.policy), baselineRevision = 0, dirty = false, ready = false, dragging = null;
+  let simulation = "healthy", trace = null, filter = {}, busy = false;
+  let catalog = {revision:0, presets:[], assignments:[]}, catalogReady = false, catalogBusy = false;
+  let editorPreset = "", legacyDraft = clone(defaults.policy), sessionChoice = "", assignChoice = "";
+  let failoverView = "presets";
+  const hasHostBridge = typeof host?.plugin?.request === "function";
+  const liveSource = !rehearsal;
+  let quota = null, quotaLoading = false, quotaError = false;
+  let activity = null, activityLoading = false, activityError = false;
+  const routeForm = {run:"", task:"", worktree:""};
+  let route = null, routeRuns = [], routeTasks = [], routeBusy = false;
+  let catalogRules = null, savedRules = null, editRules = null;
+  let rulesBusy = false, rulesError = "", rulesNotice = "";
+  let routeError = "", routeInitialized = false;
+
+  function el(tag, cls, ...children) {
+    const element = document.createElement(tag);
+    if (cls) element.className = cls;
+    for (const child of children.flat(Infinity)) {
+      if (child !== undefined && child !== null && child !== false) element.append(child instanceof Node ? child : String(child));
     }
-    const next = clone(catalog);
-    mutator(next);
-    next.revision += 1;
-    checkedCatalog(next);
-    await writeLocal(next, presetKey);
-    catalog = next;
-  } finally { catalogBusy = false; }
-}
-function presetById(id) { return catalog.presets.find(p => p.id === id); }
-function latestPreset(p) { return p?.versions.at(-1); }
-function selectEditor(id) {
-  if (dirty) {
-    notify("Save current edits before switching preset.");
-    render(); return;
+    return element;
   }
-  const chosen = presetById(id);
-  if (id && !chosen) { notify("Preset not found."); render(); return; }
-  if (!editorPreset) legacyDraft = clone(draft);
-  editorPreset = id;
-  draft = clone(chosen ? latestPreset(chosen).policy : legacyDraft);
-  trace = null; render();
-  document.getElementById("preset-editor")?.focus();
-}
-function createPreset() {
-  const field = el("input", "text-input");
-  field.type = "text"; field.maxLength = 80; field.placeholder = "e.g. Codex first";
-  dialog("Create named preset", small("Save a copy of the current editor, including both role orders. The legacy draft is unchanged."),
-    el("label", "", "Preset name", field),
-    button("Create preset", async () => {
-      const name = field.value.trim();
-      if (!name || name.toLowerCase() === "default fixture") throw new Error("Choose a nonempty, unique preset name.");
-      const id = "preset-" + Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,"0")).join("");
-      const version = {version:1, policy:clone(draft)};
-      await changeCatalog(next => {
-        if (next.presets.some(p => p.name.toLowerCase() === name.toLowerCase()))
-          throw new Error("A preset with that name already exists.");
-        next.presets.push({id, name, versions:[version]});
-      });
-      field.closest("dialog").close();
-      if (!dirty) selectEditor(id);
-      else render();
-      notify("Named preset saved · v1. Current sessions are unchanged.");
-    }, {cls:"primary"}));
-}
-async function savePresetVersion() {
-  const selected = presetById(editorPreset);
-  if (!selected || !dirty) return;
-  const pending = clone(draft), id = selected.id;
-  await changeCatalog(next => {
-    const target = next.presets.find(p => p.id === id);
-    target.versions.push({version:latestPreset(target).version+1,policy:pending});
-  });
-  dirty = JSON.stringify(draft) !== JSON.stringify(pending);
-  notify("Preset version saved. Existing session pins are unchanged.");
-  render(); document.getElementById("save-preset-version")?.focus();
-}
-function bindingPin(slot) {
-  const b = slot?.preset_binding;
-  return b ? {preset_id:b.preset_id,version:b.version,policy_revision:b.policy_revision,policy_hash:b.policy_hash} : null;
-}
-function eligibleSnapshot() {
-  return imported && typeof view.ledger_id === "string" && /^[a-f0-9]{32}$/.test(view.ledger_id) &&
-    view.goal && typeof view.goal.id === "string" && Number.isSafeInteger(view.goal.item_version) &&
-    new Set(view.slots.map(s => s.task)).size === view.slots.length &&
-    view.slots.every(s => typeof s.task === "string" && ["leader","worker"].includes(s.role));
-}
-function localAssignment(slot) {
-  return catalog.assignments.find(a => a.ledger_id === view.ledger_id && a.task_id === slot?.task);
-}
-function sessionEvidence(slot) {
-  const b = slot.preset_binding;
-  const a = localAssignment(slot);
-  const match = b && a && a.preset_id === b.preset_id && a.version === b.version;
-  const state = slot.preset_state;
-  return [b && small("Controller: " + b.name + " · v" + b.version + " · policy r" + b.policy_revision),
-    pill(state === "fixture_verified" ? "Fixture verified" : state === "fixture_configured" ? "Fixture configured" :
-      "Held / not verified", state === "fixture_verified" ? "good" : state === "fixture_configured" ? "mode" : "warn"),
-    a && small("Local assignment: " + (presetById(a.preset_id)?.name || "Missing preset") + " · v" + a.version +
-      (match ? " · matches last snapshot" : " · configured only")),
-    slot.preset_reason && small(slot.preset_reason)];
-}
-function assignmentBundle(a) {
-  const p = presetById(a.preset_id), version = p?.versions.find(v => v.version === a.version);
-  if (!p || !version) throw new Error("Saved assignment refers to a missing preset version.");
-  return {schema_version:1,mode:"fixture",ledger_id:a.ledger_id,goal_id:a.goal_id,
-    item_version:a.item_version,task_id:a.task_id,expected_binding:a.expected_binding,
-    preset:{id:p.id,name:p.name,version:a.version,policy:version.policy}};
-}
-function presetPanel() {
-  const picker = selectField("Preset editor", [["","Legacy draft"],
-    ...catalog.presets.map(p => [p.id,p.name + " · v" + latestPreset(p).version])], editorPreset, selectEditor);
-  picker.querySelector("select").id = "preset-editor";
-  picker.querySelector("select").disabled = !catalogReady;
-  const current = presetById(editorPreset);
-  return card(el("div","between",el("h2","","Named failover presets"),pill("Local configuration","mode")),
-    picker, current && small("Editing " + current.name + " · v" + latestPreset(current).version +
-      (dirty ? " · unsaved edits" : " · saved")),
-    el("div","toolbar",button("New preset",createPreset,{disabled:!catalogReady || catalogBusy}),
-      current && button("Save preset version",savePresetVersion,{id:"save-preset-version",disabled:!dirty || catalogBusy})),
-    small("Each saved version is immutable. New versions never change a started session."));
-}
-function assignmentPanel() {
-  const valid = eligibleSnapshot();
-  const available = valid ? view.slots : [];
-  const chosen = available.find(s => s.task === sessionChoice);
-  const chosenPreset = presetById(assignChoice);
-  const existing = chosen && localAssignment(chosen);
-  const sessionPicker = selectField("Fixture session",[["","Choose session"],...available.map(s=>[s.task,label(s.role)+" · "+s.bot+" · "+s.task])],
-    chosen ? sessionChoice : "", value=>{sessionChoice=value;render();document.getElementById("fixture-session-select")?.focus();});
-  sessionPicker.querySelector("select").id = "fixture-session-select";
-  const presetPicker = selectField("Assign preset",[["","Choose preset"],...catalog.presets.map(p=>[p.id,p.name+" · v"+latestPreset(p).version])],
-    chosenPreset ? assignChoice : "",value=>{assignChoice=value;render();document.getElementById("assignment-preset-select")?.focus();});
-  presetPicker.querySelector("select").id = "assignment-preset-select";
-  presetPicker.querySelector("select").disabled = !chosen || Boolean(chosen.dispatch);
-  const canAssign = chosen && !chosen.dispatch && !["COMPLETED","CANCELLED"].includes(view.goal.status)
-    && (!chosen.preset_binding || chosen.preset_state === "fixture_configured");
-  const save = async () => {
-    if (!canAssign || !chosenPreset || !eligibleSnapshot()) throw new Error("Select an unstarted fixture session and preset.");
-    const version = latestPreset(chosenPreset).version;
-    const a = {ledger_id:view.ledger_id,goal_id:view.goal.id,item_version:view.goal.item_version,
-      task_id:chosen.task,preset_id:chosenPreset.id,version,expected_binding:bindingPin(chosen)};
-    await changeCatalog(next => {
-      next.assignments = next.assignments.filter(x => x.ledger_id !== a.ledger_id || x.task_id !== a.task_id);
-      next.assignments.push(a);
+  function wrap(...items) { return el("div", "row", items); }
+  function card(...items) { return el("section", "card", items); }
+  function small(value) { return el("p", "small", value); }
+  function mono(value) { return el("p", "mono", value); }
+  function pill(text, variant = "") { return el("span", "pill " + variant, text); }
+  function line(title, nodes) { return el("div", "section-title", el("h2", "", title), nodes); }
+  function notify(text) { feedback.textContent = text; }
+  function button(text, invoke, opts = {}) {
+    const item = el("button", opts.cls || "", text);
+    item.type = "button";
+    item.disabled = Boolean(opts.disabled);
+    if (opts.name) {
+      item.setAttribute("aria-label", opts.name);
+      item.title = opts.name;
+    }
+    if (opts.id) item.id = opts.id;
+    item.addEventListener("click", async () => {
+      try { await invoke(); }
+      catch (error) { notify(error instanceof Error ? error.message : "The local operation failed."); }
     });
-    notify("Assignment saved locally. Export and apply to the fixture controller; not live applied.");
-    render(); document.getElementById("export-assignment")?.focus();
-  };
-  return card(el("div","between",el("h2","","Session assignments"),pill("Live not connected","warn")),
-    small("A session here is a controller task, not an Orca chat. Import a fresh private fixture snapshot to assign it."),
-    valid ? small("Ledger " + view.ledger_id.slice(0,8) + " · " + view.goal.id) :
-      explain("No assignable controller identity", "Import status from prepare-demo. Sample or legacy snapshots cannot establish an assignment target."),
-    sessionPicker,
-    chosen && el("div","stack",el("h3","","Assignment evidence"),...sessionEvidence(chosen),
-      chosen.dispatch && explain("Pinned for this session", "Running, held or previously started sessions cannot be reassigned. Start a new authorized task instead.")),
-    presetPicker,
-    el("div","toolbar",button("Save assignment",save,{id:"session-focus",disabled:!catalogReady || catalogBusy || !canAssign || !chosenPreset}),
-      existing && !chosen.dispatch && button("Export assignment JSON",()=>textDialog("Export fixture assignment",
-        "Save this JSON to a file and run preset-apply on the exact private ledger, then import fresh status. No live launch is performed.",
-        JSON.stringify(assignmentBundle(existing),null,2)),{id:"export-assignment"})),
-    available.length > 0 && el("div","stack",available.filter(s=>s.task !== chosen?.task).map(s=>el("div","session-summary stack",
-      el("h3","",label(s.role)+" · "+s.bot),...sessionEvidence(s)))),
-    small("Configured is local intent. Fixture verified is evidence from the last imported fake dispatch. Live applied is unavailable."));
-}
-function readSnapshot(text) {
-  if (text.length > 1_000_000) throw new Error("Snapshot is too large.");
-  const data = JSON.parse(text);
-  if (!data || data.schema_version !== 1 || data.source !== "fixture" || data.mode !== "dry_run" ||
-      !((data.observed_at === null && data.observed_ts === null) ||
-        (typeof data.observed_at === "string" && Number.isFinite(data.observed_ts))) ||
-      !["slots", "providers", "history", "held_contexts", "pending_actions"].every(key =>
-        Array.isArray(data[key]) && data[key].every(row => row && typeof row === "object")) ||
-      !data.providers.every(provider => Array.isArray(provider.models) && provider.models.every(Boolean)) ||
-      !data.history.every(event => event.detail && typeof event.detail === "object") ||
-      (data.goal && typeof data.goal !== "object")) {
-    throw new Error("Choose a schema 1 fixture snapshot exported by Delivery Control.");
+    return item;
   }
-  return data;
-}
-function openImport() {
-  const textarea = el("textarea", "");
-  textarea.rows = 6;
-  textarea.placeholder = "Paste fixture snapshot JSON";
-  const input = el("input", "");
-  input.type = "file";
-  input.accept = ".json,application/json";
-  input.onchange = async () => {
-    if (!input.files.length) return;
-    if (input.files[0].size > 1_000_000) { notify("Snapshot is too large."); return; }
-    textarea.value = await input.files[0].text();
-  };
-  dialog("Import status snapshot", small("Export a fixture snapshot with the controller status command."),
-    el("label", "", "JSON file", input), el("label", "", "Snapshot JSON", textarea),
-    button("Read snapshot", async () => {
-      const next = readSnapshot(textarea.value);
-      view = next;
-      imported = true;
-      sessionChoice = "";
-      textarea.closest("dialog").close();
-      render();
-      document.getElementById("open-import")?.focus();
-      try {
-        await writeLocal({snapshot:next}, snapshotKey);
-        notify("Read-only snapshot loaded.");
-      } catch {
-        notify("Snapshot loaded. Local storage is unavailable.");
+  function details(title, content) {
+    return el("details", "stack", el("summary", "", title), content);
+  }
+  function fields(values) {
+    return el("dl", "detail-grid", values.map(([term, value]) =>
+      el("div", "", el("dt", "", term), el("dd", "", value ?? "Unknown"))));
+  }
+  function selectField(title, options, selected, change) {
+    const select = el("select", "");
+    for (const [value, title] of options) {
+      const option = el("option", "", title);
+      option.value = value;
+      select.append(option);
+    }
+    select.value = selected;
+    select.onchange = () => change(select.value);
+    return el("label", "", el("span", "small", title), select);
+  }
+  function explain(title, copy) {
+    return el("div", "callout", el("strong", "", title), el("p", "", copy));
+  }
+  function dialog(title, ...content) {
+    const opener = document.activeElement;
+    const modal = el("dialog", "stack", el("h2", "", title), content);
+    modal.setAttribute("aria-label", title);
+    const close = button("Done", () => modal.close());
+    modal.append(wrap(close));
+    modal.addEventListener("close", () => {
+      modal.remove();
+      if (opener?.isConnected) opener.focus();
+    });
+    document.body.append(modal);
+    modal.showModal();
+    return modal;
+  }
+  function textDialog(title, copy, value) {
+    const text = el("textarea", "");
+    text.value = value;
+    text.readOnly = true;
+    text.rows = 7;
+    const field = el("label", "", small(copy), text);
+    dialog(title, field, button("Select text", () => { text.focus(); text.select(); }));
+  }
+  async function readLocal(key = draftKey) {
+    if (host?.storage?.get) return host.storage.get(key);
+    return JSON.parse(window.localStorage.getItem(key) || "null");
+  }
+  async function writeLocal(value, key = draftKey) {
+    if (host?.storage?.set) await host.storage.set(key, value);
+    else window.localStorage.setItem(key, JSON.stringify(value));
+  }
+  function checkedCatalog(saved) {
+    if (saved == null) return {revision:0, presets:[], assignments:[]};
+    const ids = new Set(), names = new Set(), assignments = new Set();
+    if (!Number.isSafeInteger(saved.revision) || saved.revision < 0 ||
+        !Array.isArray(saved.presets) || !Array.isArray(saved.assignments)) throw new Error("Invalid preset catalog.");
+    for (const p of saved.presets) {
+      if (!p || typeof p.id !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(p.id) ||
+          typeof p.name !== "string" || !p.name.trim() || ids.has(p.id) || names.has(p.name.toLowerCase()) ||
+          !Array.isArray(p.versions) || !p.versions.length ||
+          !p.versions.every((v,i) => v?.version === i+1 &&
+            v.policy?.roles?.leader?.models && v.policy?.roles?.worker?.models)) throw new Error("Invalid or ambiguous preset catalog.");
+      ids.add(p.id); names.add(p.name.toLowerCase());
+    }
+    for (const a of saved.assignments) {
+      const key = JSON.stringify([a?.ledger_id, a?.task_id]);
+      if (!a || typeof a.ledger_id !== "string" || typeof a.task_id !== "string" ||
+          !saved.presets.find(p => p.id === a.preset_id)?.versions.some(v => v.version === a.version) ||
+          assignments.has(key)) throw new Error("Invalid or ambiguous saved session assignment.");
+      assignments.add(key);
+    }
+    return saved;
+  }
+  async function changeCatalog(mutator) {
+    if (!catalogReady || catalogBusy) throw new Error("Preset storage is not ready.");
+    catalogBusy = true;
+    try {
+      const latest = checkedCatalog(await readLocal(presetKey));
+      if (latest.revision !== catalog.revision || JSON.stringify(latest) !== JSON.stringify(catalog)) {
+        throw new Error("Preset catalog changed. Reload before saving.");
       }
-    }, { cls: "primary" }));
-}
-function statusToolbar() {
-  return el("div", "toolbar", button("Import status", openImport, {id:"open-import"}),
-    imported && button("Load sample", async () => {
-      await writeLocal({snapshot:null}, snapshotKey);
-      view = defaults.fixture;
-      imported = false;
-      sessionChoice = "";
-      render();
-      document.getElementById("open-import")?.focus();
-    }));
-}
-function overview() {
-  const g = view.goal;
-  if (!g) return [card(el("h2", "", "No fixture goal"), small("Import a controller status snapshot."),
-    statusToolbar())];
-  const wait = view.wait;
-  const state = label(g.status);
-  const singleWorker = view.slots.length === 1 && view.slots[0].role === "worker";
-  const top = card(
-    el("div", "between", small("Managed goal"), pill(state, wait ? "warn" : g.status === "COMPLETED" ? "good" : "")),
-    el("h2", "", g.id === "fixture-pos-101" ? "POS release verification" : g.id),
-    mono(g.target),
-    fields([["Phase", label(g.phase)], ["Goal owner", g.owner], ["Evidence", String(view.evidence_count)],
-            ["Item version", String(g.item_version)]]),
-    wait && explain(label(wait.kind) + " wait", wait.target),
-    statusToolbar()
-  );
-  top.classList.add("hero");
-  const slots = el("div", singleWorker ? "stack" : "stack slot-grid", (singleWorker ? ["worker"] : ["leader", "worker"]).map(name => {
-    const slot = view.slots.find(row => row.role === name);
-    const isWaiting = ["fenced", "fence_pending", "suspended", "waiting", "unknown"].includes(slot?.state);
-    const time = slot?.acquired == null ? null : Math.max(0, view.observed_ts - slot.acquired);
-    return card(el("div", "between", el("h3", "", label(name)), pill(slot?.state ? label(slot.state) : "Standby", isWaiting ? "warn" : "")),
-      el("p", "model", slot?.model || "Awaiting assignment"),
-      slot?.preset_binding && small(slot.preset_binding.name + " · v" + slot.preset_binding.version),
-      slot?.preset_state && pill(slot.preset_state === "fixture_verified" ? "Fixture verified" : slot.preset_state === "fixture_configured" ? "Fixture configured" : "Preset held"),
-      fields([["Bot", slot?.bot], ["Context age", time == null ? "Unknown" : age(time) + " / 4h"],
-        ["Provider", providerNames[slot?.provider]], ["Requested effort", slot?.effort ? label(slot.effort) : null]]),
-      slot && details("Execution details", fields([["Effective model", slot.effective], ["Account", slot.account],
-        ["Task", slot.task], ["Epoch", slot.epoch], ["Context", slot.context], ["Next eligible", slot.next_eligible],
-        ["Last switch", slot.last_switch],
-        ...(["single_worker", "single_worker_fallback"].includes(slot.launch_mode) ? [["Launch mode", label(slot.launch_mode)]] : [])])));
-  }));
-  const held = view.held_contexts;
-  const resume = item => button("Show resume brief", () => textDialog("Resume brief",
-    "Select and copy this read-only checkpoint reference.",
-    [item.checkpoint_id, item.task_id, label(item.phase), item.context].join("\n")));
-  const recovery = card(el("div", "between", el("h3", "", "Checkpoint recovery"),
-      pill(held.length > 1 ? held.length + " continuations held" :
-        held.length ? "Continuation held" : "No held continuation", held.length ? "warn" : "")),
-    held.length ? small((held.length === 1 ? label(held[0].cause) + " · " : "") + "Waiting for a verified fresh context")
-      : small("No continuation is waiting for a claim."),
-    held.length > 1 && held.map(item => details(item.task_id + " · " + label(item.cause), resume(item))),
-    view.pending_actions.length > 0 && explain("Unresolved actions", view.pending_actions.map(a => label(a.kind)).join(", ")),
-    el("div", "toolbar", button("View evidence", () => navigate("History")), held.length === 1 && resume(held[0])));
-  return [top, line(singleWorker ? "Single worker" : "Execution slots"), slots, recovery];
-}
-function ranks() {
-  return draft.roles[role].models;
-}
-function changed() {
-  dirty = true;
-  trace = null;
-}
-function reorder(from, to, control) {
-  const rows = ranks();
-  if (!Number.isInteger(to) || from === to || to < 0 || to >= rows.length) return;
-  const [row] = rows.splice(from, 1);
-  rows.splice(to, 0, row);
-  rows.forEach((value, index) => { value.rank = index + 1; });
-  changed();
-  render();
-  const focus = document.getElementById(control + "-" + to);
-  const backup = document.getElementById((control === "up" ? "down-" : "up-") + to);
-  (focus?.disabled ? backup : focus)?.focus();
-  notify(row.alias + " moved to position " + (to + 1) + ".");
-}
-function roleButton(name) {
-  const control = button(label(name), () => {
-    role = name; trace = null; render(); document.getElementById("role-" + name).focus();
-  }, {id: "role-" + name});
-  control.setAttribute("aria-pressed", String(role === name));
-  return control;
-}
-function rankRow(row, i) {
-  const slot = el("li", "rank");
-  if (!row.enabled) slot.dataset.enabled = "false";
-  const grip = el("span", "grip", "⠿");
-  grip.title = "Drag to reorder";
-  grip.draggable = true;
-  grip.setAttribute("aria-hidden", "true");
-  grip.ondragstart = event => {
-    dragging = i;
-    event.dataTransfer.setData("text/plain", String(i));
-    event.dataTransfer.effectAllowed = "move";
-  };
-  grip.ondragend = () => { dragging = null; };
-  slot.ondragover = event => {
-    if (dragging !== null) { event.preventDefault(); slot.dataset.drop = "true"; }
-  };
-  slot.ondragleave = () => { delete slot.dataset.drop; };
-  slot.ondrop = event => {
-    event.preventDefault();
-    if (dragging !== null) reorder(dragging, i, "up");
-    dragging = null;
-    delete slot.dataset.drop;
-  };
-  const name = el("div", "", el("p", "model", row.alias),
-    small(providerNames[row.provider_hint] + " · High" + (row.enabled ? "" : " · Disabled")),
-    small(row.mapping_verified ? "Fixture mapping" : "Mapping unverified"));
-  const enable = el("input", "");
-  enable.type = "checkbox";
-  enable.checked = row.enabled;
-  enable.setAttribute("aria-label", "Enable " + row.alias);
-  enable.onchange = () => {
-    row.enabled = enable.checked;
-    changed(); render();
-    document.querySelectorAll(".rank input")[i].focus();
-  };
-  const check = el("label", "", enable);
-  check.title = "Enable " + row.alias;
-  slot.append(grip, name, el("div", "rank-tools",
-    button("↑", () => reorder(i, i-1, "up"), {name: "Move " + row.alias + " up", id: "up-"+i, disabled: i === 0}),
-    button("↓", () => reorder(i, i+1, "down"), {name: "Move " + row.alias + " down", id: "down-"+i, disabled: i === ranks().length-1}),
-    check));
-  return slot;
-}
-function simulate() {
-  if (simulation === "no_work") return { title: "No work runnable", items: [] };
-  const items = [];
-  let enabledCount = 0;
-  for (const row of ranks()) {
-    if (!row.enabled) { items.push([row.alias, "Disabled"]); continue; }
-    enabledCount += 1;
-    if (enabledCount === 1 && simulation === "unknown") {
-      items.push([row.alias, "Unknown quota"]);
-      return {title:"Held for quota evidence", items};
-    }
-    if (simulation === "all_exhausted" || simulation === "first_exhausted" && enabledCount === 1) {
-      items.push([row.alias, "Exhausted fixture bucket"]);
-      if (!draft.routing.fallback_enabled) return {title:"Held because failover is off", items};
-      continue;
-    }
-    return { title: row.alias + " selected at High", items: [...items, [row.alias, "Ready in fixture"]] };
+      const next = clone(catalog);
+      mutator(next);
+      next.revision += 1;
+      checkedCatalog(next);
+      await writeLocal(next, presetKey);
+      catalog = next;
+    } finally { catalogBusy = false; }
   }
-  return { title: "Waiting for an eligible model", items };
-}
-async function saveDraft() {
-  if (editorPreset || busy || !ready || !dirty) return;
-  busy = true;
-  const pending = clone(draft);
-  try {
-    const current = await readLocal();
-    if ((current?.version || 0) !== baselineRevision) throw new Error("Saved draft changed. Reload the panel before saving.");
-    await writeLocal({ version: baselineRevision + 1, policy: pending });
-    baselineRevision += 1;
-    legacyDraft = clone(pending);
-    dirty = JSON.stringify(draft) !== JSON.stringify(pending);
-    notify("Policy draft saved locally.");
-  } finally {
-    busy = false;
-    render();
-    document.getElementById("simulate")?.focus();
+  function presetById(id) { return catalog.presets.find(p => p.id === id); }
+  function latestPreset(p) { return p?.versions.at(-1); }
+  function selectEditor(id) {
+    if (dirty) {
+      notify("Save current edits before switching preset.");
+      render(); return;
+    }
+    const chosen = presetById(id);
+    if (id && !chosen) { notify("Preset not found."); render(); return; }
+    if (!editorPreset) legacyDraft = clone(draft);
+    editorPreset = id;
+    draft = clone(chosen ? latestPreset(chosen).policy : legacyDraft);
+    trace = null; render();
+    document.getElementById("preset-editor")?.focus();
   }
-}
-function showDiff() {
-  const original = (view.active_order || defaults.policy.roles);
-  dialog("Review policy changes", small("Compare the saved controller order with this local draft."),
-    ["leader", "worker"].map(name => {
-      const text = rows => rows.map(row => row.alias + (row.enabled ? "" : " (off)")).join(" → ");
-      return card(el("h3", "", label(name)), small("Active order"), el("p", "", text(original[name].models)),
-        small("Draft order"), el("p", "", text(draft.roles[name].models)));
-    }), explain("Activation unavailable", "An authenticated controller connection and verified model mappings are required."));
-}
-function failover() {
-  const switcher = el("div","segment",["presets","sessions"].map(name => {
-    const control = button(label(name),()=>{failoverView=name;render();document.getElementById("failover-"+name)?.focus();},
-      {id:"failover-"+name});
-    control.setAttribute("aria-pressed", String(failoverView===name));
-    return control;
-  }));
-  if (failoverView === "sessions") return [switcher,assignmentPanel()];
-  const checkbox = el("input", "");
-  checkbox.type = "checkbox";
-  checkbox.checked = draft.routing.fallback_enabled;
-  checkbox.onchange = () => {
-    draft.routing.fallback_enabled = checkbox.checked;
-    changed(); render(); document.getElementById("failover-toggle")?.focus();
-  };
-  checkbox.id = "failover-toggle";
-  const singleWorker = el("input", "");
-  singleWorker.id = "single-worker-toggle";
-  singleWorker.type = "checkbox";
-  singleWorker.checked = draft.routing.single_worker_fallback === true;
-  singleWorker.disabled = !checkbox.checked;
-  singleWorker.setAttribute("aria-describedby", "single-worker-help");
-  singleWorker.onchange = () => {
-    draft.routing.single_worker_fallback = singleWorker.checked;
-    changed(); render(); document.getElementById("single-worker-toggle")?.focus();
-  };
-  const singleWorkerHelp = small("Apply this preset to the worker session. The controller needs confirmed quota for every enabled leader and a ready worker.");
-  singleWorkerHelp.id = "single-worker-help";
-  const initial = card(el("div", "between", el("h2", "", editorPreset ? "Preset policy" : "Policy draft"), button("Review changes", showDiff)),
-    editorPreset ? small("Immutable saved version · " + (dirty ? "Local edits" : "Saved locally")) :
-      small("Active r" + (view.active_revision ?? "–") + " · Controller draft r" +
-      (view.draft_revision ?? "–") + (dirty ? " · Local edits" : baselineRevision ? " · Saved locally" : "")),
-    el("div", "segment", roleButton("leader"), roleButton("worker")),
-    el("ol", "rank-list", ranks().map(rankRow)),
-    el("div", "settings stack", el("label", "", checkbox, "Enable fallback"),
-      el("div", "", el("label", "", singleWorker, "Use one worker when leaders run out of quota"), singleWorkerHelp),
-      fields([["Failback", "Next safe boundary"], ["Temporary limit", "Wait"], ["Concurrency", "1 leader / 1 worker"]]),
-      button("Validate mapping", () => notify("Structure valid. " +
-        ["leader", "worker"].flatMap(r => draft.roles[r].models).filter(row => row.enabled).length +
-        " enabled models need live mapping evidence.")),
-      button("Restore defaults", () => {
-        draft = clone(defaults.policy); changed(); render(); document.getElementById("role-" + role)?.focus();
-      })),
-    explain("Live activation unavailable", "Save changes locally or export the draft for manual controller review."));
-  const simulationCard = card(el("h2", "", "Simulate route"),
-    selectField("Fixture condition", [["healthy","All models ready"],["first_exhausted","First enabled model exhausted"],
-      ["unknown","First enabled model unknown"],["all_exhausted","All models exhausted"],["no_work","No runnable work"]],
-      simulation, value => { simulation = value; trace = null; }),
-    el("div", "toolbar", button("Simulate", () => {
-      trace = simulate(); render(); document.getElementById("simulate").focus();
-    }, {cls:"primary", id:"simulate"}),
-    !editorPreset && button("Save draft", saveDraft, {disabled: !ready || !dirty || busy}),
-    button("Export JSON", () => textDialog("Export policy draft",
-      "Copy this JSON to a file for manual import. The controller checks the expected draft revision.", JSON.stringify(draft, null, 2)))),
-    trace && el("div", "stack", el("h3", "", trace.title),
-      trace.items.map(([model, status]) => el("div", "between", el("span", "", model), pill(status)))));
-  return [switcher, presetPanel(), initial, simulationCard];
-}
-function providers() {
-  return [line("Provider observations", pill("Fixture data", "mode")),
-    small("Snapshots report known signals and their recorded scope. Missing usage is shown as unknown."),
-    ...view.providers.map(p => card(
-      el("div", "between", el("h3", "", providerNames[p.name] || label(p.name)), pill(p.models.length ? "Observed" : "Unknown")),
-      fields([["Account", p.account], ["Source", p.source]]),
-      p.models.length ? p.models.map(model => {
-        const asOf = imported ? Date.now()/1000 : view.observed_ts;
-        const status = model.expires <= asOf ? "Stale" : label(model.status);
-        return details(model.alias || model.model, fields([["Availability", status], ["Observed", timestamp(model.observed)],
-          ["Quota scope", model.scope || "Unknown"], ["Recheck", timestamp(model.reset)], ["Remaining", "Unknown"]]));
-      }) : small("No scoped observation available.")))];
-}
-const titles = {
-  launch_intent:"Launch requested", launch_claimed:"Execution accepted", continuation_held:"Continuation held",
-  continuation_claimed:"Continuation claimed", fence_verified:"Old executor fenced", wait_started:"Wait started",
-  action_intent:"Action recorded", action_unknown:"Action outcome unknown", route_held:"Route paused",
-};
-function history() {
-  const dimensions = [["role", "Role"], ["bot", "Bot"], ["model", "Model"], ["reason", "Reason"], ["task", "Task"], ["host", "Host"], ["event", "Outcome"]];
-  const enabled = Object.entries(filter).filter(([, value]) => value);
-  const entries = view.history.filter(event => enabled.every(([field, value]) =>
-    (field === "event" ? event.event : event.detail[field]) === value));
-  return [card(el("div", "between", el("h2", "", "Delivery history"), pill(entries.length + " events")),
-    el("fieldset", "filters", dimensions.map(([field, title]) => {
-      const candidates = [...new Set(view.history.map(item => field === "event" ? item.event : item.detail[field]).filter(Boolean))].sort();
-      return selectField(title, [["", {Role:"All roles",Bot:"All bots",Model:"All models",Reason:"All reasons",Outcome:"All outcomes",Host:"All hosts",Task:"All tasks"}[title]], ...candidates.map(value => [value, label(value)])],
-        filter[field] || "", value => {
-          filter[field] = value; render();
-          document.querySelectorAll(".filters select")[dimensions.findIndex(([key]) => key === field)].focus();
+  function createPreset() {
+    const field = el("input", "text-input");
+    field.type = "text"; field.maxLength = 80; field.placeholder = "e.g. Codex first";
+    dialog("Create named preset", small("Save a copy of the current editor, including both role orders. The legacy draft is unchanged."),
+      el("label", "", "Preset name", field),
+      button("Create preset", async () => {
+        const name = field.value.trim();
+        if (!name || name.toLowerCase() === "default fixture") throw new Error("Choose a nonempty, unique preset name.");
+        const id = "preset-" + Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,"0")).join("");
+        const version = {version:1, policy:clone(draft)};
+        await changeCatalog(next => {
+          if (next.presets.some(p => p.name.toLowerCase() === name.toLowerCase()))
+            throw new Error("A preset with that name already exists.");
+          next.presets.push({id, name, versions:[version]});
         });
-    }))),
-    entries.length ? card(entries.map(event => el("article", "event",
-      el("div", "between", el("h3", "", titles[event.event] || label(event.event)), small(timestamp(event.ts, false))),
-      small([event.detail.bot, event.detail.model, event.detail.reason && label(event.detail.reason)].filter(Boolean).join(" · ") || event.target),
-      details("Evidence receipt", fields([["Target", event.target], ["Previous model", event.detail.previous],
-        ["Checkpoint", event.detail.checkpoint], ["Digest", event.digest]]))))) :
-      card(el("h3", "", "No matching events"), small("Change filters to see more history."))];
-}
-function navigate(name) {
-  if (name !== page) {
-    page = name;
+        field.closest("dialog").close();
+        if (!dirty) selectEditor(id);
+        else render();
+        notify("Named preset saved · v1. Current sessions are unchanged.");
+      }, {cls:"primary"}));
+  }
+  async function savePresetVersion() {
+    const selected = presetById(editorPreset);
+    if (!selected || !dirty) return;
+    const pending = clone(draft), id = selected.id;
+    await changeCatalog(next => {
+      const target = next.presets.find(p => p.id === id);
+      target.versions.push({version:latestPreset(target).version+1,policy:pending});
+    });
+    dirty = JSON.stringify(draft) !== JSON.stringify(pending);
+    notify("Preset version saved. Existing session pins are unchanged.");
+    render(); document.getElementById("save-preset-version")?.focus();
+  }
+  function bindingPin(slot) {
+    const b = slot?.preset_binding;
+    return b ? {preset_id:b.preset_id,version:b.version,policy_revision:b.policy_revision,policy_hash:b.policy_hash} : null;
+  }
+  function eligibleSnapshot() {
+    return imported && typeof view.ledger_id === "string" && /^[a-f0-9]{32}$/.test(view.ledger_id) &&
+      view.goal && typeof view.goal.id === "string" && Number.isSafeInteger(view.goal.item_version) &&
+      new Set(view.slots.map(s => s.task)).size === view.slots.length &&
+      view.slots.every(s => typeof s.task === "string" && ["leader","worker"].includes(s.role));
+  }
+  function localAssignment(slot) {
+    return catalog.assignments.find(a => a.ledger_id === view.ledger_id && a.task_id === slot?.task);
+  }
+  function sessionEvidence(slot) {
+    const b = slot.preset_binding;
+    const a = localAssignment(slot);
+    const match = b && a && a.preset_id === b.preset_id && a.version === b.version;
+    const state = slot.preset_state;
+    return [b && small("Controller: " + b.name + " · v" + b.version + " · policy r" + b.policy_revision),
+      pill(state === "fixture_verified" ? "Fixture verified" : state === "fixture_configured" ? "Fixture configured" :
+        "Held / not verified", state === "fixture_verified" ? "good" : state === "fixture_configured" ? "mode" : "warn"),
+      a && small("Local assignment: " + (presetById(a.preset_id)?.name || "Missing preset") + " · v" + a.version +
+        (match ? " · matches last snapshot" : " · configured only")),
+      slot.preset_reason && small(slot.preset_reason)];
+  }
+  function assignmentBundle(a) {
+    const p = presetById(a.preset_id), version = p?.versions.find(v => v.version === a.version);
+    if (!p || !version) throw new Error("Saved assignment refers to a missing preset version.");
+    return {schema_version:1,mode:"fixture",ledger_id:a.ledger_id,goal_id:a.goal_id,
+      item_version:a.item_version,task_id:a.task_id,expected_binding:a.expected_binding,
+      preset:{id:p.id,name:p.name,version:a.version,policy:version.policy}};
+  }
+  function presetPanel() {
+    const picker = selectField("Preset editor", [["","Legacy draft"],
+      ...catalog.presets.map(p => [p.id,p.name + " · v" + latestPreset(p).version])], editorPreset, selectEditor);
+    picker.querySelector("select").id = "preset-editor";
+    picker.querySelector("select").disabled = !catalogReady;
+    const current = presetById(editorPreset);
+    return card(el("div","between",el("h2","","Named failover presets"),pill("Local configuration","mode")),
+      picker, current && small("Editing " + current.name + " · v" + latestPreset(current).version +
+        (dirty ? " · unsaved edits" : " · saved")),
+      el("div","toolbar",button("New preset",createPreset,{disabled:!catalogReady || catalogBusy}),
+        current && button("Save preset version",savePresetVersion,{id:"save-preset-version",disabled:!dirty || catalogBusy})),
+      small("Each saved version is immutable. New versions never change a started session."));
+  }
+  function assignmentPanel() {
+    const valid = eligibleSnapshot();
+    const available = valid ? view.slots : [];
+    const chosen = available.find(s => s.task === sessionChoice);
+    const chosenPreset = presetById(assignChoice);
+    const existing = chosen && localAssignment(chosen);
+    const sessionPicker = selectField("Fixture session",[["","Choose session"],...available.map(s=>[s.task,label(s.role)+" · "+s.bot+" · "+s.task])],
+      chosen ? sessionChoice : "", value=>{sessionChoice=value;render();document.getElementById("fixture-session-select")?.focus();});
+    sessionPicker.querySelector("select").id = "fixture-session-select";
+    const presetPicker = selectField("Assign preset",[["","Choose preset"],...catalog.presets.map(p=>[p.id,p.name+" · v"+latestPreset(p).version])],
+      chosenPreset ? assignChoice : "",value=>{assignChoice=value;render();document.getElementById("assignment-preset-select")?.focus();});
+    presetPicker.querySelector("select").id = "assignment-preset-select";
+    presetPicker.querySelector("select").disabled = !chosen || Boolean(chosen.dispatch);
+    const canAssign = chosen && !chosen.dispatch && !["COMPLETED","CANCELLED"].includes(view.goal.status)
+      && (!chosen.preset_binding || chosen.preset_state === "fixture_configured");
+    const save = async () => {
+      if (!canAssign || !chosenPreset || !eligibleSnapshot()) throw new Error("Select an unstarted fixture session and preset.");
+      const version = latestPreset(chosenPreset).version;
+      const a = {ledger_id:view.ledger_id,goal_id:view.goal.id,item_version:view.goal.item_version,
+        task_id:chosen.task,preset_id:chosenPreset.id,version,expected_binding:bindingPin(chosen)};
+      await changeCatalog(next => {
+        next.assignments = next.assignments.filter(x => x.ledger_id !== a.ledger_id || x.task_id !== a.task_id);
+        next.assignments.push(a);
+      });
+      notify("Assignment saved locally. Export and apply to the fixture controller; not live applied.");
+      render(); document.getElementById("export-assignment")?.focus();
+    };
+    return card(el("div","between",el("h2","","Session assignments"),pill("Live not connected","warn")),
+      small("A session here is a controller task, not an Orca chat. Import a fresh private fixture snapshot to assign it."),
+      valid ? small("Ledger " + view.ledger_id.slice(0,8) + " · " + view.goal.id) :
+        explain("No assignable controller identity", "Import status from prepare-demo. Sample or legacy snapshots cannot establish an assignment target."),
+      sessionPicker,
+      chosen && el("div","stack",el("h3","","Assignment evidence"),...sessionEvidence(chosen),
+        chosen.dispatch && explain("Pinned for this session", "Running, held or previously started sessions cannot be reassigned. Start a new authorized task instead.")),
+      presetPicker,
+      el("div","toolbar",button("Save assignment",save,{id:"session-focus",disabled:!catalogReady || catalogBusy || !canAssign || !chosenPreset}),
+        existing && !chosen.dispatch && button("Export assignment JSON",()=>textDialog("Export fixture assignment",
+          "Save this JSON to a file and run preset-apply on the exact private ledger, then import fresh status. No live launch is performed.",
+          JSON.stringify(assignmentBundle(existing),null,2)),{id:"export-assignment"})),
+      available.length > 0 && el("div","stack",available.filter(s=>s.task !== chosen?.task).map(s=>el("div","session-summary stack",
+        el("h3","",label(s.role)+" · "+s.bot),...sessionEvidence(s)))),
+      small("Configured is local intent. Fixture verified is evidence from the last imported fake dispatch. Live applied is unavailable."));
+  }
+  function readSnapshot(text) {
+    if (text.length > 1_000_000) throw new Error("Snapshot is too large.");
+    const data = JSON.parse(text);
+    if (!data || data.schema_version !== 1 || data.source !== "fixture" || data.mode !== "dry_run" ||
+        !((data.observed_at === null && data.observed_ts === null) ||
+          (typeof data.observed_at === "string" && Number.isFinite(data.observed_ts))) ||
+        !["slots", "providers", "history", "held_contexts", "pending_actions"].every(key =>
+          Array.isArray(data[key]) && data[key].every(row => row && typeof row === "object")) ||
+        !data.providers.every(provider => Array.isArray(provider.models) && provider.models.every(Boolean)) ||
+        !data.history.every(event => event.detail && typeof event.detail === "object") ||
+        (data.goal && typeof data.goal !== "object")) {
+      throw new Error("Choose a schema 1 fixture snapshot exported by Delivery Control.");
+    }
+    return data;
+  }
+  function openImport() {
+    const textarea = el("textarea", "");
+    textarea.rows = 6;
+    textarea.placeholder = "Paste fixture snapshot JSON";
+    const input = el("input", "");
+    input.type = "file";
+    input.accept = ".json,application/json";
+    input.onchange = async () => {
+      if (!input.files.length) return;
+      if (input.files[0].size > 1_000_000) { notify("Snapshot is too large."); return; }
+      textarea.value = await input.files[0].text();
+    };
+    dialog("Import status snapshot", small("Export a fixture snapshot with the controller status command."),
+      el("label", "", "JSON file", input), el("label", "", "Snapshot JSON", textarea),
+      button("Read snapshot", async () => {
+        const next = readSnapshot(textarea.value);
+        view = next;
+        imported = true;
+        sessionChoice = "";
+        textarea.closest("dialog").close();
+        render();
+        document.getElementById("open-import")?.focus();
+        try {
+          await writeLocal({snapshot:next}, snapshotKey);
+          notify("Read-only snapshot loaded.");
+        } catch {
+          notify("Snapshot loaded. Local storage is unavailable.");
+        }
+      }, { cls: "primary" }));
+  }
+  function statusToolbar() {
+    return el("div", "toolbar", button("Import status", openImport, {id:"open-import"}),
+      imported && button("Load sample", async () => {
+        await writeLocal({snapshot:null}, snapshotKey);
+        view = defaults.fixture;
+        imported = false;
+        sessionChoice = "";
+        render();
+        document.getElementById("open-import")?.focus();
+      }));
+  }
+  function overview() {
+    const g = view.goal;
+    if (!g) return [card(el("h2", "", "No fixture goal"), small("Import a controller status snapshot."),
+      statusToolbar())];
+    const wait = view.wait;
+    const state = label(g.status);
+    const singleWorker = view.slots.length === 1 && view.slots[0].role === "worker";
+    const top = card(
+      el("div", "between", small("Managed goal"), pill(state, wait ? "warn" : g.status === "COMPLETED" ? "good" : "")),
+      el("h2", "", g.id === "fixture-pos-101" ? "POS release verification" : g.id),
+      mono(g.target),
+      fields([["Phase", label(g.phase)], ["Goal owner", g.owner], ["Evidence", String(view.evidence_count)],
+              ["Item version", String(g.item_version)]]),
+      wait && explain(label(wait.kind) + " wait", wait.target),
+      statusToolbar()
+    );
+    top.classList.add("hero");
+    const slots = el("div", singleWorker ? "stack" : "stack slot-grid", (singleWorker ? ["worker"] : ["leader", "worker"]).map(name => {
+      const slot = view.slots.find(row => row.role === name);
+      const isWaiting = ["fenced", "fence_pending", "suspended", "waiting", "unknown"].includes(slot?.state);
+      const time = slot?.acquired == null ? null : Math.max(0, view.observed_ts - slot.acquired);
+      return card(el("div", "between", el("h3", "", label(name)), pill(slot?.state ? label(slot.state) : "Standby", isWaiting ? "warn" : "")),
+        el("p", "model", slot?.model || "Awaiting assignment"),
+        slot?.preset_binding && small(slot.preset_binding.name + " · v" + slot.preset_binding.version),
+        slot?.preset_state && pill(slot.preset_state === "fixture_verified" ? "Fixture verified" : slot.preset_state === "fixture_configured" ? "Fixture configured" : "Preset held"),
+        fields([["Bot", slot?.bot], ["Context age", time == null ? "Unknown" : age(time) + " / 4h"],
+          ["Provider", providerNames[slot?.provider]], ["Requested effort", slot?.effort ? label(slot.effort) : null]]),
+        slot && details("Execution details", fields([["Effective model", slot.effective], ["Account", slot.account],
+          ["Task", slot.task], ["Epoch", slot.epoch], ["Context", slot.context], ["Next eligible", slot.next_eligible],
+          ["Last switch", slot.last_switch],
+          ...(["single_worker", "single_worker_fallback"].includes(slot.launch_mode) ? [["Launch mode", label(slot.launch_mode)]] : [])])));
+    }));
+    const held = view.held_contexts;
+    const resume = item => button("Show resume brief", () => textDialog("Resume brief",
+      "Select and copy this read-only checkpoint reference.",
+      [item.checkpoint_id, item.task_id, label(item.phase), item.context].join("\n")));
+    const recovery = card(el("div", "between", el("h3", "", "Checkpoint recovery"),
+        pill(held.length > 1 ? held.length + " continuations held" :
+          held.length ? "Continuation held" : "No held continuation", held.length ? "warn" : "")),
+      held.length ? small((held.length === 1 ? label(held[0].cause) + " · " : "") + "Waiting for a verified fresh context")
+        : small("No continuation is waiting for a claim."),
+      held.length > 1 && held.map(item => details(item.task_id + " · " + label(item.cause), resume(item))),
+      view.pending_actions.length > 0 && explain("Unresolved actions", view.pending_actions.map(a => label(a.kind)).join(", ")),
+      el("div", "toolbar", button("View evidence", () => navigate("History")), held.length === 1 && resume(held[0])));
+    return [top, line(singleWorker ? "Single worker" : "Execution slots"), slots, recovery];
+  }
+  function ranks() {
+    return draft.roles[role].models;
+  }
+  function changed() {
+    dirty = true;
+    trace = null;
+  }
+  function reorder(from, to, control) {
+    const rows = ranks();
+    if (!Number.isInteger(to) || from === to || to < 0 || to >= rows.length) return;
+    const [row] = rows.splice(from, 1);
+    rows.splice(to, 0, row);
+    rows.forEach((value, index) => { value.rank = index + 1; });
+    changed();
     render();
-    root.querySelector("[aria-current=page]").focus();
-    window.scrollTo(0, 0);
+    const focus = document.getElementById(control + "-" + to);
+    const backup = document.getElementById((control === "up" ? "down-" : "up-") + to);
+    (focus?.disabled ? backup : focus)?.focus();
+    notify(row.alias + " moved to position " + (to + 1) + ".");
   }
-}
-function render() {
-  const tab = name => {
-    const control = button(name, () => navigate(name));
-    if (name === page) control.setAttribute("aria-current", "page");
+  function roleButton(name) {
+    const control = button(label(name), () => {
+      role = name; trace = null; render(); document.getElementById("role-" + name).focus();
+    }, {id: "role-" + name});
+    control.setAttribute("aria-pressed", String(role === name));
     return control;
+  }
+  function rankRow(row, i) {
+    const slot = el("li", "rank");
+    if (!row.enabled) slot.dataset.enabled = "false";
+    const grip = el("span", "grip", "⠿");
+    grip.title = "Drag to reorder";
+    grip.draggable = true;
+    grip.setAttribute("aria-hidden", "true");
+    grip.ondragstart = event => {
+      dragging = i;
+      event.dataTransfer.setData("text/plain", String(i));
+      event.dataTransfer.effectAllowed = "move";
+    };
+    grip.ondragend = () => { dragging = null; };
+    slot.ondragover = event => {
+      if (dragging !== null) { event.preventDefault(); slot.dataset.drop = "true"; }
+    };
+    slot.ondragleave = () => { delete slot.dataset.drop; };
+    slot.ondrop = event => {
+      event.preventDefault();
+      if (dragging !== null) reorder(dragging, i, "up");
+      dragging = null;
+      delete slot.dataset.drop;
+    };
+    const name = el("div", "", el("p", "model", row.alias),
+      small(providerNames[row.provider_hint] + " · High" + (row.enabled ? "" : " · Disabled")),
+      small(row.mapping_verified ? "Fixture mapping" : "Mapping unverified"));
+    const enable = el("input", "");
+    enable.type = "checkbox";
+    enable.checked = row.enabled;
+    enable.setAttribute("aria-label", "Enable " + row.alias);
+    enable.onchange = () => {
+      row.enabled = enable.checked;
+      changed(); render();
+      document.querySelectorAll(".rank input")[i].focus();
+    };
+    const check = el("label", "", enable);
+    check.title = "Enable " + row.alias;
+    slot.append(grip, name, el("div", "rank-tools",
+      button("↑", () => reorder(i, i-1, "up"), {name: "Move " + row.alias + " up", id: "up-"+i, disabled: i === 0}),
+      button("↓", () => reorder(i, i+1, "down"), {name: "Move " + row.alias + " down", id: "down-"+i, disabled: i === ranks().length-1}),
+      check));
+    return slot;
+  }
+  function simulate() {
+    if (simulation === "no_work") return { title: "No work runnable", items: [] };
+    const items = [];
+    let enabledCount = 0;
+    for (const row of ranks()) {
+      if (!row.enabled) { items.push([row.alias, "Disabled"]); continue; }
+      enabledCount += 1;
+      if (enabledCount === 1 && simulation === "unknown") {
+        items.push([row.alias, "Unknown quota"]);
+        return {title:"Held for quota evidence", items};
+      }
+      if (simulation === "all_exhausted" || simulation === "first_exhausted" && enabledCount === 1) {
+        items.push([row.alias, "Exhausted fixture bucket"]);
+        if (!draft.routing.fallback_enabled) return {title:"Held because failover is off", items};
+        continue;
+      }
+      return { title: row.alias + " selected at High", items: [...items, [row.alias, "Ready in fixture"]] };
+    }
+    return { title: "Waiting for an eligible model", items };
+  }
+  async function saveDraft() {
+    if (editorPreset || busy || !ready || !dirty) return;
+    busy = true;
+    const pending = clone(draft);
+    try {
+      const current = await readLocal();
+      if ((current?.version || 0) !== baselineRevision) throw new Error("Saved draft changed. Reload the panel before saving.");
+      await writeLocal({ version: baselineRevision + 1, policy: pending });
+      baselineRevision += 1;
+      legacyDraft = clone(pending);
+      dirty = JSON.stringify(draft) !== JSON.stringify(pending);
+      notify("Policy draft saved locally.");
+    } finally {
+      busy = false;
+      render();
+      document.getElementById("simulate")?.focus();
+    }
+  }
+  function showDiff() {
+    const original = (view.active_order || defaults.policy.roles);
+    dialog("Review policy changes", small("Compare the saved controller order with this local draft."),
+      ["leader", "worker"].map(name => {
+        const text = rows => rows.map(row => row.alias + (row.enabled ? "" : " (off)")).join(" → ");
+        return card(el("h3", "", label(name)), small("Active order"), el("p", "", text(original[name].models)),
+          small("Draft order"), el("p", "", text(draft.roles[name].models)));
+      }), explain("Activation unavailable", "An authenticated controller connection and verified model mappings are required."));
+  }
+  function failover() {
+    const switcher = el("div","segment",["presets","sessions"].map(name => {
+      const control = button(label(name),()=>{failoverView=name;render();document.getElementById("failover-"+name)?.focus();},
+        {id:"failover-"+name});
+      control.setAttribute("aria-pressed", String(failoverView===name));
+      return control;
+    }));
+    if (failoverView === "sessions") return [switcher,assignmentPanel()];
+    const checkbox = el("input", "");
+    checkbox.type = "checkbox";
+    checkbox.checked = draft.routing.fallback_enabled;
+    checkbox.onchange = () => {
+      draft.routing.fallback_enabled = checkbox.checked;
+      changed(); render(); document.getElementById("failover-toggle")?.focus();
+    };
+    checkbox.id = "failover-toggle";
+    const singleWorker = el("input", "");
+    singleWorker.id = "single-worker-toggle";
+    singleWorker.type = "checkbox";
+    singleWorker.checked = draft.routing.single_worker_fallback === true;
+    singleWorker.disabled = !checkbox.checked;
+    singleWorker.setAttribute("aria-describedby", "single-worker-help");
+    singleWorker.onchange = () => {
+      draft.routing.single_worker_fallback = singleWorker.checked;
+      changed(); render(); document.getElementById("single-worker-toggle")?.focus();
+    };
+    const singleWorkerHelp = small("Fixture only. Assign this preset to the worker session to rehearse the handoff.");
+    singleWorkerHelp.id = "single-worker-help";
+    const quotaRules = editorPreset && el("fieldset", "stack",
+      el("legend", "", "Muse quota in supervised trials"),
+      small("The trial uses this preset version. It holds if the quota window is unknown."),
+      [["five_hour", "Five-hour limit"], ["weekly", "Weekly limit"]].map(([windowName, title]) => {
+        const current = draft.routing.muse_quota ?? museQuotaDefaults;
+        const field = selectField(title, [["wait", "Wait for reset"], ["failover", "Switch to Codex if ready"]],
+          current[windowName], value => {
+            draft.routing.muse_quota = {...(draft.routing.muse_quota ?? museQuotaDefaults), [windowName]:value};
+            changed();
+            render();
+            document.getElementById("muse-quota-" + windowName)?.focus();
+          });
+        const select = field.querySelector("select");
+        select.id = "muse-quota-" + windowName;
+        select.disabled = !checkbox.checked;
+        return field;
+      }));
+    const initial = card(el("div", "between", el("h2", "", editorPreset ? "Preset policy" : "Policy draft"), button("Review changes", showDiff)),
+      editorPreset ? small("Immutable saved version · " + (dirty ? "Local edits" : "Saved locally")) :
+        small("Active r" + (view.active_revision ?? "–") + " · Controller draft r" +
+        (view.draft_revision ?? "–") + (dirty ? " · Local edits" : baselineRevision ? " · Saved locally" : "")),
+      el("div", "settings stack", el("label", "", checkbox, "Enable fallback"),
+        el("div", "", el("label", "", singleWorker, "Use one worker when leaders run out of quota"), singleWorkerHelp)),
+      el("div", "segment", roleButton("leader"), roleButton("worker")),
+      el("ol", "rank-list", ranks().map(rankRow)),
+      el("div", "settings stack", fields([["Failback", "Next safe boundary"], ["Concurrency", "1 leader / 1 worker"]]),
+        button("Validate mapping", () => notify("Structure valid. " +
+          ["leader", "worker"].flatMap(r => draft.roles[r].models).filter(row => row.enabled).length +
+          " enabled models need live mapping evidence.")),
+        button("Restore defaults", () => {
+          draft = clone(defaults.policy); changed(); render(); document.getElementById("role-" + role)?.focus();
+        })),
+      quotaRules,
+      explain("Live activation unavailable", "Existing Orca bots and Home Chats do not use these presets."));
+    const simulationCard = card(el("h2", "", "Simulate route"),
+      selectField("Fixture condition", [["healthy","All models ready"],["first_exhausted","First enabled model exhausted"],
+        ["unknown","First enabled model unknown"],["all_exhausted","All models exhausted"],["no_work","No runnable work"]],
+        simulation, value => { simulation = value; trace = null; }),
+      el("div", "toolbar", button("Simulate", () => {
+        trace = simulate(); render(); document.getElementById("simulate").focus();
+      }, {cls:"primary", id:"simulate"}),
+      !editorPreset && button("Save draft", saveDraft, {disabled: !ready || !dirty || busy}),
+      button("Export JSON", () => textDialog("Export policy draft",
+        "Copy this JSON to a file for manual import. The controller checks the expected draft revision.", JSON.stringify(draft, null, 2)))),
+      trace && el("div", "stack", el("h3", "", trace.title),
+        trace.items.map(([model, status]) => el("div", "between", el("span", "", model), pill(status)))));
+    return [switcher, presetPanel(), initial, simulationCard];
+  }
+
+  function rulesChanged() {
+    return JSON.stringify(savedRules) !== JSON.stringify(editRules);
+  }
+
+  async function loadRules(save = false) {
+    if (rulesBusy) return;
+    rulesBusy = true;
+    rulesError = "";
+    rulesNotice = "";
+    renderKeepingFocus();
+    try {
+      const result = await host.plugin.request(save ? "route.configure" : "route.settings",
+        save ? clone(editRules) : null, {timeoutMs: 10_000});
+      if (!result?.settings) throw Error(result?.error || "Could not read routing settings.");
+      catalogRules = result;
+      savedRules = result.settings;
+      editRules = clone(savedRules);
+      if (save) rulesNotice = "Settings saved.";
+    } catch (error) {
+      rulesError = error.message || "Orca could not read routing settings.";
+    } finally {
+      rulesBusy = false;
+      renderKeepingFocus();
+    }
+  }
+
+  function routingEditor() {
+    if (!editRules) return [line("Routing rules"), card(rulesError ? explain("Settings unavailable", rulesError) :
+      small("Reading saved rules…"), rulesError && button("Retry", () => loadRules()))];
+    const changed = () => { rulesNotice = ""; renderKeepingFocus(); };
+    const presetNames = [...new Set([...catalogRules.presets.map(row => row.name), editRules.name])];
+    const picker = selectField("Routing preset", presetNames.map(name => [name, name]), editRules.name, name => {
+      const selected = catalogRules.presets.find(row => row.name === name);
+      if (selected) editRules = {...clone(selected), revision:savedRules.revision};
+      changed();
+    });
+    picker.querySelector("select").id = "preset-choice";
+    function newPreset() {
+      const input = el("input", "text-input");
+      input.maxLength = 48;
+      const error = small("");
+      const modal = dialog("New routing preset", el("label", "", "Preset name", input),
+        small("Start with the rules currently shown."), error, button("Create draft", () => {
+          const name = input.value.trim();
+          if (!name || presetNames.some(item => item.toLowerCase() === name.toLowerCase())) {
+            error.textContent = "Choose a unique preset name."; input.focus(); return;
+          }
+          editRules.name = name; modal.close(); changed(); document.getElementById("preset-choice")?.focus();
+        }, {cls:"primary"}));
+      modal.lastElementChild.querySelector("button").textContent = "Cancel";
+      input.focus();
+    }
+    const trigger = selectField("Start a worker when", Object.entries(catalogRules.triggers), editRules.trigger,
+      value => { editRules.trigger = value; changed(); });
+    trigger.querySelector("select").id = "trigger";
+    const rows = editRules.workers.map((worker, index, all) => {
+      const provider = providerNames[worker.agent];
+      const toggle = el("input");
+      toggle.type = "checkbox"; toggle.checked = worker.enabled; toggle.id = "enable-" + worker.agent;
+      toggle.setAttribute("aria-label", "Enable " + provider);
+      toggle.onchange = () => {worker.enabled = toggle.checked; changed();};
+      const list = Object.entries(catalogRules.models[worker.agent]);
+      const model = selectField(provider + " model", list, worker.model, value => {worker.model = value; changed();});
+      model.querySelector("select").id = "model-" + worker.agent;
+      function move(direction) {
+        const next = index + direction;
+        [all[index], all[next]] = [all[next], all[index]];
+        changed();
+        document.getElementById("enable-" + worker.agent)?.focus();
+      }
+      return el("li", "worker-rule", el("div", "rule-top",
+        el("span", "rank-number", String(index + 1)), el("label", "agent-name", toggle, provider),
+        el("div", "rank-actions",
+          button("↑", () => move(-1), {name:"Move " + provider + " up",disabled:index === 0}),
+          button("↓", () => move(1), {name:"Move " + provider + " down",disabled:index === all.length - 1}))),
+        list.length > 1 ? model : small(list[0][1]));
+    });
+    const probe = el("input"); probe.id = "probe-muse"; probe.type = "checkbox"; probe.checked = editRules.probeMuse;
+    probe.onchange = () => { editRules.probeMuse = probe.checked; changed(); };
+    const dirtyRules = rulesChanged();
+    const enabled = editRules.workers.some(row => row.enabled);
+    const form = el("fieldset", "stack rules-form", card(el("div","between",el("h3", "", "Preset"),
+      button("New preset", newPreset)), picker, trigger),
+      card(el("h3", "", "Worker priority"), small("Orca starts the first enabled model with available quota. Workers use high effort."),
+        el("ol", "workers", rows), el("label", "check-row", probe, "Allow one Muse attempt when its quota is unknown.")));
+    form.disabled = rulesBusy;
+    return [line("Routing rules", pill(dirtyRules ? "Unsaved changes" : savedRules.revision ? "Saved" : "Defaults", dirtyRules ? "warn" : "good")),
+      form, !enabled && explain("Choose a worker", "Enable at least one model before saving."),
+      rulesError && explain("Could not save settings", rulesError),
+      el("div", "rule-footer", button(rulesBusy ? "Saving…" : "Save rules", () => loadRules(true),
+        {cls:"primary", id:"save-rules",disabled:rulesBusy || !dirtyRules || !enabled}),
+        rulesError ? button("Reload saved rules", () => loadRules()) :
+        dirtyRules ? button("Discard changes", () => { editRules = clone(savedRules); changed(); }) :
+        button("Choose a task", () => navigate("Tasks"))),
+      rulesNotice && small(rulesNotice), small("Saved rules apply when you start or enable a task. Already armed tasks keep their rules.")];
+  }
+
+  async function updateRoute(method, input) {
+    if (routeBusy) return;
+    routeBusy = true;
+    routeError = "";
+    const onFailover = () => liveSource && page === "Tasks";
+    if (onFailover()) renderKeepingFocus();
+    const request = (name, data, timeoutMs = 25_000) =>
+      host.plugin.request("route." + name, data ?? null, {timeoutMs});
+    try {
+      if (method === "load") {
+        if (!savedRules || (!rulesChanged() && !rulesBusy)) await loadRules();
+        const [state, recent] = await Promise.all([request("state"), request("runs")]);
+        route = state;
+        routeRuns = recent.runs;
+        if (!routeInitialized && route.target) Object.assign(routeForm, route.target);
+        routeInitialized = true;
+        routeTasks = routeForm.run ? (await request("tasks", {run:routeForm.run})).tasks : [];
+      } else if (method === "tasks") {
+        routeTasks = (await request("tasks", {run:routeForm.run})).tasks;
+      } else {
+        const result = await request(method, input, 60_000);
+        if (result.error) throw new Error(result.error);
+        route = result;
+      }
+    } catch (error) {
+      routeError = error instanceof Error ? error.message : "Orca could not verify failover.";
+      if (method === "start") {
+        try { route = await request("state"); } catch { /* Preserve the refresh action. */ }
+      }
+    } finally {
+      routeBusy = false;
+      if (onFailover()) renderKeepingFocus();
+    }
+  }
+
+  function confirmRoute(method) {
+    const target = {run:routeForm.run, task:routeForm.task, worktree:routeForm.worktree, revision:savedRules.revision};
+    const manual = method === "start";
+    const title = manual ? "Start one worker now?" : "Enable automatic failover?";
+    const task = routeTasks.find(row => row.id === target.task)?.title || target.task;
+    const modal = dialog(title,
+      el("p", "", manual ? "Orca will start the first available worker in your saved order." :
+        "Orca will check the saved trigger every minute for this task."),
+      fields([["Preset", savedRules.name], ["Trigger", manual ? "Start now" : catalogRules.triggers[savedRules.trigger]],
+        ["Worker order", savedRules.workers.filter(row => row.enabled).map(row => catalogRules.models[row.agent][row.model]).join(" → ")]]),
+      fields([["Task", task], ["Worktree", target.worktree]]),
+      button(manual ? "Start worker" : "Enable failover", () => {
+        modal.close();
+        return updateRoute(method, target);
+      }, {cls:"primary"}));
+    const cancel = modal.lastElementChild.querySelector("button");
+    cancel.textContent = "Cancel";
+    cancel.focus();
+  }
+
+  function liveFailover() {
+    const path = el("input", "text-input");
+    path.id = "route-worktree";
+    path.value = routeForm.worktree;
+    path.placeholder = "/path/to/worktree";
+    path.autocomplete = "off";
+    path.spellcheck = false;
+    path.disabled = routeBusy;
+    const options = (items, selected, placeholder) => [
+      ["", placeholder], ...items.map(item => [item.id, item.title]),
+      ...(selected && !items.some(item => item.id === selected) ?
+        [[selected, route?.target?.task === selected ? route.target.title : selected]] : [])
+    ];
+    const runField = selectField("Orca run", options(routeRuns, routeForm.run, "Select a recent run"), routeForm.run, value => {
+      routeForm.run = value;
+      routeForm.task = "";
+      routeTasks = [];
+      if (value) updateRoute("tasks");
+      else renderKeepingFocus();
+    });
+    const taskField = selectField("Ready task", options(routeTasks, routeForm.task,
+      routeForm.run && !routeTasks.length ? "No tasks ready for first dispatch" : "Select a task"),
+      routeForm.task, value => { routeForm.task = value; renderKeepingFocus(); });
+    const runSelect = runField.querySelector("select");
+    const taskSelect = taskField.querySelector("select");
+    runSelect.id = "route-run";
+    taskSelect.id = "route-task";
+    runSelect.disabled = routeBusy;
+    taskSelect.disabled = routeBusy || !routeForm.run;
+    const start = button("Start worker now", () => confirmRoute("start"), {id:"route-start", cls:"primary"});
+    const arm = button("Enable automatic failover", () => confirmRoute("arm"), {id:"route-arm"});
+    const locked = route?.mode === "launching" || (["started", "unknown"].includes(route?.mode) &&
+      route.target.run === routeForm.run && route.target.task === routeForm.task);
+    function updateButtons() {
+      const available = !!savedRules && !rulesChanged() && !rulesBusy && !routeBusy && !locked && routeTasks.some(row => row.id === routeForm.task) &&
+        routeForm.worktree.startsWith("/");
+      start.disabled = !available;
+      arm.disabled = !available || (route?.mode === "armed" && ["run", "task", "worktree"].every(
+        key => route.target[key] === routeForm[key]) && (route.target.revision ?? 0) === savedRules?.revision);
+    }
+    updateButtons();
+    path.oninput = () => { routeForm.worktree = path.value; updateButtons(); };
+    const stateNames = {off:"Off", armed:"Armed", paused:"Paused", launching:"Starting", started:"Started", unknown:"Check in Orca"};
+    const routeStatus = card(
+      el("div", "between", el("h2", "", "Failover status"),
+        route && pill(stateNames[route.mode], route.mode === "unknown" ? "warn" : "")),
+      el("p", "", route?.message || "Reading Orca’s failover settings…"),
+      route?.target && fields([["Task", route.target.title], ["Worktree", route.target.worktree],
+        ["Rules", (route.target.preset ?? "Default") + " · r" + (route.target.revision ?? 0)], ...(route.target.model ? [["Model", route.target.model]] : []), ...(route.receipt ? [["Dispatch", route.receipt]] : [])]),
+      el("div", "toolbar", button("Refresh status", () => updateRoute("load"), {id:"route-refresh", disabled:routeBusy}),
+        route?.mode === "armed" && button("Pause failover", () => updateRoute("pause"),
+          {id:"route-pause", disabled:routeBusy})));
+    routeStatus.setAttribute("aria-live", "polite");
+    return [routeStatus, card(el("h2", "", "Task dispatch"),
+      small("Choose a ready task and its registered worktree."),
+      rulesChanged() && explain("Unsaved routing rules", "Save or discard your changes in Worker rules first."),
+      rulesError && explain("Routing settings unavailable", rulesError),
+      runField, taskField, el("label", "stack", el("span", "small", "Local worktree path"), path),
+      routeError && explain("Failover needs attention", routeError),
+      el("div", "toolbar", start, arm))];
+  }
+
+  async function refreshQuota() {
+    if (quotaLoading) return;
+    quotaLoading = true;
+    quotaError = false;
+    if (page === "Providers") {
+      // Keep focus on the same control while the request runs.
+      const control = document.getElementById("refresh-quota");
+      if (control) control.textContent = "Reading quota…";
+    }
+    try {
+      const response = await host.plugin.request("quota.read", null, {timeoutMs: 10_000});
+      if (!Array.isArray(response)) throw new Error("Invalid quota response");
+      quota = response;
+    } catch {
+      quota = null;
+      quotaError = true;
+    } finally {
+      quotaLoading = false;
+      if (page === "Providers" && liveSource) renderKeepingFocus();
+    }
+  }
+  function liveProviderCards() {
+    const windowTitles = {session:"Session", weekly:"Weekly", monthly:"Monthly", fableWeekly:"Fable weekly"};
+    const copy = quotaError ? "Couldn’t read Orca’s account tracker. Refresh to try again." :
+      "Quota from Orca’s account tracker.";
+    return [line("Provider quota", button(quotaLoading ? "Reading quota…" : "Refresh", refreshQuota, {id:"refresh-quota"})),
+      small(copy),
+      ...Object.entries(providerNames).map(([provider, name]) => {
+        const reading = quota?.find(row => row.provider === provider);
+        const observed = reading?.observedAt;
+        const ageMs = Date.now() - observed;
+        const fresh = ageMs >= 0 && ageMs <= 300_000;
+        const rows = reading?.status === "ok" && fresh ? Object.entries(reading.windows ?? {})
+          .filter(([key, window]) => Object.hasOwn(windowTitles, key) &&
+            Number.isFinite(window?.usedPercent) && (window.resetsAt == null || window.resetsAt > Date.now())) : [];
+        const state = rows.length ? "Reported" : reading?.status === "error" ? "Tracker error" :
+          reading?.status === "ok" && observed && !fresh ? "Stale" : "Unknown";
+        return card(el("div", "between", el("h3", "", name), pill(state, state === "Tracker error" || state === "Stale" ? "warn" : "")),
+          observed && small("Tracker updated " + timestamp(observed / 1000)),
+          rows.map(([key, window]) => fields([[windowTitles[key], window.usedPercent + "% used"],
+            ["Reset", timestamp(window.resetsAt == null ? null : window.resetsAt / 1000)]])),
+          !rows.length && small(quotaLoading && !quota ? "Reading quota…" : "No current quota window was reported."));
+      })];
+  }
+  function providers() {
+    if (liveSource) return liveProviderCards();
+    return [line("Provider observations", pill(imported ? "Imported snapshot" : "Fixture data", "mode")),
+      small("Snapshots report known signals and their recorded scope. Missing usage is shown as unknown."),
+      ...view.providers.map(p => card(
+        el("div", "between", el("h3", "", providerNames[p.name] || label(p.name)), pill(p.models.length ? "Observed" : "Unknown")),
+        fields([["Account", p.account], ["Source", p.source]]),
+        p.models.length ? p.models.map(model => {
+          const asOf = imported ? Date.now()/1000 : view.observed_ts;
+          const status = model.expires <= asOf ? "Stale" : label(model.status);
+          return details(model.alias || model.model, fields([["Availability", status], ["Observed", timestamp(model.observed)],
+            ["Quota scope", model.scope || "Unknown"], ["Recheck", timestamp(model.reset)], ["Remaining", "Unknown"]]));
+        }) : small("No scoped observation available.")))];
+  }
+  const showsActivity = () => page === "Overview" || page === "History";
+
+  async function refreshActivity() {
+    if (activityLoading) return;
+    activityLoading = true;
+    activityError = false;
+    if (liveSource && showsActivity()) renderKeepingFocus();
+    try {
+      const response = await host.plugin.request("activity.read", null, {timeoutMs:10_000});
+      if (!Array.isArray(response?.workers)) throw new Error("Invalid activity response");
+      activity = response;
+    } catch {
+      activity = null;
+      activityError = true;
+    } finally {
+      activityLoading = false;
+      if (liveSource && showsActivity()) renderKeepingFocus();
+    }
+  }
+
+  function liveActivity(historyView = false) {
+    const workers = activity?.workers;
+    const copy = activityLoading ? "Reading Orca’s worker records…" : activityError ?
+      "Couldn’t read Orca’s worker records." : !workers?.length ?
+      "No local dispatches were returned." : activity.hasMore ?
+      `Showing ${workers.length} local dispatches from the newest page. Older records are available in Orca.` :
+      `Showing ${workers.length} local ${workers.length === 1 ? "dispatch" : "dispatches"}.`;
+    const refresh = button("Refresh", refreshActivity, {id:"refresh-activity"});
+    const content = historyView ? workers?.map(worker => el("article", "event",
+      el("div", "between", el("h3", "", providerNames[worker.provider] || (worker.provider ? label(worker.provider) : "Worker")),
+        pill(label(worker.dispatch), worker.dispatch === "failed" ? "warn" : "")),
+      fields([["Terminal", label(worker.terminal)], ["Observed", timestamp(worker.observedAt == null ? null : worker.observedAt / 1000)]]))) :
+      workers?.length > 0 && fields([["Dispatched", workers.filter(row => row.dispatch === "dispatched").length],
+        ["Completed", workers.filter(row => row.dispatch === "completed").length],
+        ["Failed", workers.filter(row => row.dispatch === "failed").length],
+        ["Other", workers.filter(row => !["dispatched", "completed", "failed"].includes(row.dispatch)).length]]);
+    return [card(el("div", "between", el("h2", "", "Orca worker activity"), refresh), small(copy), content,
+      !historyView && workers?.length > 0 && wrap(button("View worker history", () => navigate("History")))),
+      !historyView && card(el("h2", "", "Single-worker failover"),
+        small("Start one Muse worker for a ready Orca task."),
+        wrap(button("Set up failover", () => navigate("Failover"))))];
+  }
+
+  function refreshVisibleSource() {
+    if (!liveSource || !hasHostBridge) return;
+    if (page === "Routing" && !editRules) loadRules();
+    if (page === "Providers") refreshQuota();
+    if (page === "Tasks") updateRoute("load");
+    if (showsActivity()) refreshActivity();
+  }
+
+  const titles = {
+    launch_intent:"Launch requested", launch_claimed:"Execution accepted", continuation_held:"Continuation held",
+    continuation_claimed:"Continuation claimed", fence_verified:"Old executor fenced", wait_started:"Wait started",
+    action_intent:"Action recorded", action_unknown:"Action outcome unknown", route_held:"Route paused",
   };
-  const nav = el("nav", "tabs", names.map(tab));
-  nav.setAttribute("aria-label", "Delivery Control");
-  const source = imported ? "Disconnected · Last observed" : "Fixture preview";
-  const header = el("header", "", el("div", "brand",
-    el("div", "mark", "⇄"), el("div", "brand-content", el("h1", "", "Delivery Control"),
-      small(source + " · " + timestamp(view.observed_ts))),
-    pill("Dry run", "mode")), nav);
-  header.querySelector(".mark").setAttribute("aria-hidden", "true");
-  const draw = {Overview:overview, Failover:failover, Providers:providers, History:history};
-  root.replaceChildren(header, el("main", "", draw[page]()));
+  function history() {
+    const dimensions = [["role", "Role"], ["bot", "Bot"], ["model", "Model"], ["reason", "Reason"], ["task", "Task"], ["host", "Host"], ["event", "Outcome"]];
+    const enabled = Object.entries(filter).filter(([, value]) => value);
+    const entries = view.history.filter(event => enabled.every(([field, value]) =>
+      (field === "event" ? event.event : event.detail[field]) === value));
+    return [card(el("div", "between", el("h2", "", "Delivery history"), pill(entries.length + " events")),
+      el("fieldset", "filters", dimensions.map(([field, title]) => {
+        const candidates = [...new Set(view.history.map(item => field === "event" ? item.event : item.detail[field]).filter(Boolean))].sort();
+        return selectField(title, [["", {Role:"All roles",Bot:"All bots",Model:"All models",Reason:"All reasons",Outcome:"All outcomes",Host:"All hosts",Task:"All tasks"}[title]], ...candidates.map(value => [value, label(value)])],
+          filter[field] || "", value => {
+            filter[field] = value; render();
+            document.querySelectorAll(".filters select")[dimensions.findIndex(([key]) => key === field)].focus();
+          });
+      }))),
+      entries.length ? card(entries.map(event => el("article", "event",
+        el("div", "between", el("h3", "", titles[event.event] || label(event.event)), small(timestamp(event.ts, false))),
+        small([event.detail.bot, event.detail.model, event.detail.reason && label(event.detail.reason)].filter(Boolean).join(" · ") || event.target),
+        details("Evidence receipt", fields([["Target", event.target], ["Previous model", event.detail.previous],
+          ["Checkpoint", event.detail.checkpoint], ["Digest", event.digest]]))))) :
+        card(el("h3", "", "No matching events"), small("Change filters to see more history."))];
+  }
+  function navigate(name) {
+    if (name !== page) {
+      page = name;
+      render();
+      root.querySelector("[aria-current=page]").focus();
+      window.scrollTo(0, 0);
+      refreshVisibleSource();
+    }
+  }
+  function render() {
+    const tab = name => {
+      const control = button(rehearsal ? name : taskLabels[name], () => navigate(name));
+      if (name === page) control.setAttribute("aria-current", "page");
+      return control;
+    };
+    const nav = el("nav", "tabs", names.map(tab));
+    nav.setAttribute("aria-label", rehearsal ? "Delivery Control" : "Task controls");
+    const draw = liveSource ? {Routing:routingEditor, Tasks:liveFailover, Providers:liveProviderCards,
+      History:() => liveActivity(true)} : {Overview:overview, Failover:failover, Providers:providers, History:history};
+    if (rehearsal) {
+      const mark = el("div", "mark", "⇄");
+      mark.setAttribute("aria-hidden", "true");
+      const header = el("header", "", el("div", "brand", mark,
+        el("div", "brand-content", el("h1", "", "Delivery Control"),
+          small((imported ? "Disconnected · Last observed" : "Controller sample") + " · " + timestamp(view.observed_ts))),
+        pill("Controller rehearsal")), nav);
+      root.replaceChildren(header, el("main", "", draw[page]()));
+      return;
+    }
+    root.replaceChildren(nav, el("div", "task-content", hasHostBridge ? draw[page]() :
+      card(el("h2", "", "Open in Orca"), small("Open Delivery Control in the Orca sidebar to dispatch tasks."))));
+  }
+
+  function renderKeepingFocus() {
+    const active = document.activeElement;
+    render();
+    if (!root.isConnected || active?.isConnected) return;
+    if (active?.id) document.getElementById(active.id)?.focus();
+    if (active?.getAttribute("aria-current") === "page") root.querySelector("[aria-current=page]")?.focus();
+  }
+
+  (async () => {
+    if (!rehearsal) return;
+    try {
+      const saved = await readLocal();
+      if (saved?.version > 0 && saved?.policy?.roles?.leader?.models && saved.policy?.roles?.worker?.models) {
+        if (!dirty) draft = saved.policy;
+        baselineRevision = saved.version;
+      }
+      legacyDraft = clone(draft);
+      ready = true;
+    } catch {
+      if (!liveSource) notify("Local draft storage is unavailable.");
+    }
+    try {
+      catalog = checkedCatalog(await readLocal(presetKey));
+      catalogReady = true;
+    } catch (error) {
+      if (!liveSource) notify("Preset catalog unavailable: " + error.message);
+    }
+    try {
+      const cache = await readLocal(snapshotKey);
+      if (cache?.snapshot && !imported) {
+        view = readSnapshot(JSON.stringify(cache.snapshot));
+        imported = true;
+      }
+    } catch {
+      if (!liveSource) notify("The saved snapshot could not be opened.");
+    }
+    renderKeepingFocus();
+  })();
+
+  return {
+    show() {
+      render();
+      refreshVisibleSource();
+    }
+  };
 }
+</script>
+<script>
+function initializePanel(app, feedback) {
+  "use strict";
 
-render();
-(async () => {
-  try {
-    const saved = await readLocal();
-    if (saved?.version > 0 && saved?.policy?.roles?.leader?.models && saved.policy?.roles?.worker?.models) {
-      if (!dirty) draft = saved.policy;
-      baselineRevision = saved.version;
+  feedback.classList.add("session-feedback");
+  const pages = ["Overview", "Tasks", "Workflows", "Routing presets", "Providers & models", "Sessions", "History"];
+  const primaryTabs = [["Overview", "Overview"], ["Sessions", "Sessions"], ["Routing presets", "Presets"]];
+  let page = pages[0], state, editor, busy = false, historyFilter = "", discovery = null;
+  let sessionSearch = "", sessionFilter = "all", selectedSession = "";
+  const bridge = window.orca?.plugin;
+  const taskContainer = el("div", "task-views");
+  const taskContent = el("div", "task-panel");
+  const taskFeedback = el("div", "task-feedback");
+  taskFeedback.setAttribute("role", "status");
+  taskContainer.append(taskContent, taskFeedback);
+  let taskViews;
+  const get = (rows, ref) => rows.find(row => row.id === ref.id && row.revision === ref.revision);
+  const latest = rows => [...new Map(rows.map(row => [row.id, row])).values()].filter(row => !row.archived);
+  const version = row => row.label + " v" + row.revision;
+  const refKey = row => row.id + ":" + row.revision;
+  const parseRef = value => {
+    const [id, revision] = value.split(":");
+    return { id, revision: Number(revision) };
+  };
+  const slug = value => value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  const split = value => value.split(",").map(item => item.trim()).filter(Boolean);
+  const roleLabel = role => ({ single: "Single agent", leader: "Leader", worker: "Worker" })[role];
+
+  function el(tag, cls, ...children) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    for (const child of children.flat(Infinity)) if (child != null && child !== false) node.append(child);
+    return node;
+  }
+
+  const small = text => el("p", "small", text);
+  const card = (...children) => el("section", "card session-card", children);
+  const heading = title => el("h2", "", title);
+  function field(text, control) {
+    const caption = el("span", "", text);
+    caption.id = "label-" + (++fieldIndex);
+    control.setAttribute("aria-labelledby", caption.id);
+    return el("label", "", caption, control);
+  }
+  let fieldIndex = 0;
+  const row = (...children) => el("div", "row", children);
+  function button(text, action, props = {}) {
+    const node = el("button", props.primary ? "primary" : "", text);
+    node.type = props.submit ? "submit" : "button";
+    node.disabled = !!props.disabled;
+    if (props.label) node.setAttribute("aria-label", props.label);
+    if (action) node.addEventListener("click", action);
+    return node;
+  }
+  function input(type, value = "") {
+    const node = el("input");
+    node.type = type;
+    node.value = value;
+    return node;
+  }
+  function select(options, value, onChange) {
+    const node = el("select");
+    for (const [key, label] of options) {
+      const option = el("option", "", label);
+      option.value = key;
+      node.append(option);
     }
-    legacyDraft = clone(draft);
-    ready = true;
-  } catch {
-    notify("Local draft storage is unavailable.");
+    node.value = value ?? options[0]?.[0] ?? "";
+    if (onChange) node.addEventListener("change", () => onChange(node.value));
+    return node;
   }
-  try {
-    catalog = checkedCatalog(await readLocal(presetKey));
-    catalogReady = true;
-  } catch (error) {
-    notify("Preset catalog unavailable: " + error.message);
+  const options = (rows, value = row => row.id, label = row => row.label) => rows.map(row => [value(row), label(row)]);
+  const versions = (rows, selected) => rows.filter(row => !row.archived &&
+    (latest(rows).some(current => current.id === row.id) || refKey(row) === selected));
+  const policies = [["hold", "Hold"], ["skip", "Skip"], ["probe", "One bounded probe"]];
+  const modes = [["single", "Single agent"], ["leader_worker", "Leader + workers"]];
+  const statuses = { configured: "Configured", active: "Active · receipt verified", held: "Held", reconcile: "Receipt unresolved",
+    waiting: "Waiting", fencing: "Fence unresolved", handoff: "Ready to resume" };
+
+  async function request(action, value) {
+    if (!bridge?.request) throw Error("Open Delivery Control in Orca to use its controller.");
+    const response = await bridge.request("sessions." + action, value ?? null, { timeoutMs: 10_000 });
+    if (response?.error) throw Error(response.error);
+    if (!response || !Object.hasOwn(response, "result")) throw Error("Routing controller is disconnected.");
+    return response.result;
   }
-  try {
-    const cache = await readLocal(snapshotKey);
-    if (cache?.snapshot && !imported) {
-      view = readSnapshot(JSON.stringify(cache.snapshot));
-      imported = true;
+
+  function status(message, error = false) {
+    feedback.replaceChildren(message ? el("p", error ? "callout" : "small", message) : "");
+  }
+  async function execute(action, getValue, message, close = false) {
+    if (busy) return;
+    busy = true;
+    status("Saving…");
+    try {
+      const result = await request(action, getValue());
+      state = await request("read");
+      if (close) editor = null;
+      render();
+      status(result === "reconcile" ? "The receipt is unresolved. Inspect it before retrying." : message);
+      if (close) app.querySelector("main h2")?.focus();
+    } catch (error) {
+      status(error.message || "The controller could not verify the action.", true);
+    } finally { busy = false; }
+  }
+
+  function edit(kind, original = {}, duplicate = false) {
+    const value = structuredClone(original);
+    if (duplicate) { delete value.id; value.label += " copy"; }
+    if (kind === "route" && !value.candidates) Object.assign(value, { candidates: [], unknown: "hold", retryLimit: 1, instructions: "", recovery: "stay" });
+    if (kind === "workflow" && !value.mode) value.mode = "single";
+    editor = { kind, value, previous: duplicate ? 0 : original.revision ?? 0, node: null };
+    render();
+    app.querySelector("form input")?.focus();
+  }
+
+  function form(title, body, save, label = "Save") {
+    const node = el("form", "session-form", heading(title), body,
+      row(button(label, null, { submit: true, primary: true }), button("Cancel", () => {
+        editor = null; render(); app.querySelector("main h2")?.focus();
+      })));
+    node.addEventListener("submit", event => { event.preventDefault(); save(); });
+    return card(node);
+  }
+
+  function nameFields(value) {
+    const name = input("text", value.label);
+    name.required = true;
+    name.maxLength = 100;
+    name.oninput = () => { value.label = name.value; };
+    return field("Name", name);
+  }
+
+  function versionEditor() {
+    const { kind, value, previous } = editor;
+    if (kind === "route" && editor.node != null && value.candidates?.[editor.node]) return nodeEditor(value);
+    const title = { route: "Routing preset", workflow: "Workflow", deployment: "Model deployment",
+      provider: "Provider", account: "Account" }[kind];
+    const details = { route: routeFields, workflow: workflowFields, deployment: deploymentFields,
+      provider: providerFields, account: accountFields }[kind]();
+    return form(previous ? "Edit " + title.toLowerCase() : "New " + title.toLowerCase(), [nameFields(value), details],
+      () => execute("save", () => ({ kind, previous, value: { ...value, id: value.id ?? slug(value.label) } }),
+        previous ? "Saved a new revision. Existing sessions keep their pinned version." : "Configuration saved.", true),
+      previous ? "Save new revision" : "Save " + title.toLowerCase());
+  }
+
+  function routeFields() {
+    const value = editor.value;
+    const available = latest(state.config.deployments).filter(dep => !value.candidates.some(row => row.deployment === dep.id));
+    const add = select([["", "Choose a deployment"], ...options(available, refKey, version)]);
+    const rerenderRank = (index, direction) => {
+      render();
+      const label = app.querySelectorAll(".rank-tools")[index]?.querySelector('[data-move="' + direction + '"]:not(:disabled)');
+      (label ?? app.querySelectorAll(".rank-tools")[index]?.querySelector('input'))?.focus();
+    };
+    const ordered = el("ol", "rank-list", value.candidates.map((candidate, index) => {
+      const { deployment, revision } = candidate;
+      const dep = get(state.config.deployments, { id: deployment, revision });
+      const effort = select((dep?.efforts ?? []).map(level => [level, level]), candidate.effort, level => { candidate.effort = level; });
+      const move = (offset, direction, text) => {
+        const target = index + offset;
+        const control = button(text, () => {
+          [value.candidates[index], value.candidates[target]] = [value.candidates[target], value.candidates[index]];
+          rerenderRank(target, direction);
+        }, { label: direction + " " + (dep?.label ?? deployment),
+          disabled: target < 0 || target >= value.candidates.length });
+        control.dataset.move = direction;
+        return control;
+      };
+      const enabled = input("checkbox");
+      enabled.checked = candidate.enabled;
+      enabled.onchange = () => { candidate.enabled = enabled.checked; };
+      return el("li", "rank", el("div", "stack", el("h3", "", String(index + 1) + ". " + (dep ? version(dep) : deployment)),
+        field("Effort for " + (dep?.label ?? deployment), effort),
+        small(dep ? dep.account + " · " + dep.host : "Pinned deployment is missing."),
+        candidate.notes && small("Stage: " + candidate.notes)),
+      el("div", "rank-tools", field("Enabled", enabled), move(-1, "Move up", "↑"), move(1, "Move down", "↓"),
+        button("Edit stage", () => { editor.node = index; render(); app.querySelector("main h2")?.focus(); },
+          { label: "Edit stage " + (dep?.label ?? deployment) }),
+        button("Remove", () => { value.candidates.splice(index, 1); render(); document.getElementById("add-deployment")?.focus(); },
+          { label: "Remove " + (dep?.label ?? deployment) })));
+    }));
+    const retries = input("number", value.retryLimit);
+    retries.min = 0; retries.max = 5;
+    retries.oninput = () => { value.retryLimit = retries.valueAsNumber; };
+    const addModel = button("Add deployment", () => {
+      const ref = parseRef(add.value);
+      const dep = get(state.config.deployments, ref);
+      if (!dep) return;
+      value.candidates.push({ deployment: dep.id, revision: dep.revision, effort: dep.efforts[0], enabled: true });
+      render(); document.getElementById("add-deployment")?.focus();
+    });
+    addModel.id = "add-deployment";
+    addModel.disabled = true;
+    add.onchange = () => { addModel.disabled = !add.value; };
+    if (editor.node != null && value.candidates[editor.node]) return [nodeEditor(value)];
+    const instructions = el("textarea");
+    instructions.value = value.instructions ?? "";
+    instructions.rows = 4;
+    instructions.placeholder = "Shared instructions for all route stages";
+    instructions.oninput = () => { value.instructions = instructions.value; };
+    return [ordered, field("Model deployment", add), row(addModel), el("div", "session-fields",
+      field("Unknown quota", select(policies, value.unknown, mode => { value.unknown = mode; })),
+      field("Retry limit", retries)),
+      field("Preset instructions · optional", instructions),
+      small("Preserved across handoffs. Instructions do not replace the routing engine."),
+      field("Recovery policy", select([["stay", "Stay on fallback"], ["manual", "Manual failback"],
+        ["safe", "Return when healthy and safe"]], value.recovery ?? "stay", mode => { value.recovery = mode; })),
+      small("On eligible failure → next stage · On successful completion → finish route · All eligible stages unavailable → Pause"),
+      small("Failback occurs at the next safe boundary.")];
+  }
+
+  function nodeEditor(value) {
+    const index = editor.node;
+    const candidate = value.candidates[index];
+    const dep = get(state.config.deployments, { id: candidate.deployment, revision: candidate.revision });
+    const available = latest(state.config.deployments);
+    const picker = select(options(available, refKey, version), candidate.deployment + ":" + candidate.revision, selected => {
+      const ref = parseRef(selected);
+      const next = get(state.config.deployments, ref);
+      candidate.deployment = ref.id; candidate.revision = ref.revision;
+      if (next && !next.efforts.includes(candidate.effort)) candidate.effort = next.efforts[0];
+      render();
+    });
+    const notes = el("textarea");
+    notes.value = candidate.notes ?? "";
+    notes.rows = 3;
+    notes.placeholder = "Additional instructions for this stage";
+    notes.oninput = () => { candidate.notes = notes.value; };
+    const agents = discovery?.agents?.length ? discovery.agents.map(agent => [agent.id, agent.name + (agent.isDefault ? " · default" : "")])
+      : [[candidate.agent ?? "", candidate.agent ?? "Orca default agent"]];
+    const agentSelect = select([["", "Orca default"], ...agents.filter(([key]) => key)], candidate.agent ?? "",
+      picked => { candidate.agent = picked || undefined; render(); });
+    const surfaceSelect = select([["", "Orca default"], ["chat", "Chat"], ["terminal", "Terminal"]],
+      candidate.surface ?? "", picked => { candidate.surface = picked || undefined; });
+    const moveNode = offset => {
+      const target = index + offset;
+      [value.candidates[index], value.candidates[target]] = [value.candidates[target], value.candidates[index]];
+      editor.node = target; render();
+    };
+    return form(index ? "Fallback " + index : "Primary agent", [
+      field("Agent profile", picker),
+      field("Agent harness / ADE", agentSelect),
+      field("Launch surface", surfaceSelect),
+      card(small("Harness / ADE · " + (candidate.agent ?? "Orca default") + " · " + (candidate.surface ?? "Orca surface")),
+        small("Provider / account · " + (dep ? (state.config.accounts.find(row => row.id === dep.account)?.provider ?? "Unknown") + " · " + dep.account : "Unknown") + " · chosen by Orca per launch"),
+        small("Model / effort · " + (dep?.model ?? "Profile default") + " · " + candidate.effort),
+        small("Fast mode and permission mode follow the agent's Orca settings; Orca exposes no per-launch control for them."),
+        small("Role is independent of route priority and never grants extra permissions.")),
+      field("Stage instructions · optional", notes),
+      row(button("↑ Move up", () => moveNode(-1), { disabled: index === 0 }),
+        button("↓ Move down", () => moveNode(1), { disabled: index === value.candidates.length - 1 }),
+        button("Remove", () => { value.candidates.splice(index, 1); editor.node = null; render(); },
+          { disabled: value.candidates.length === 1 })),
+    ], () => { editor.node = null; render(); }, "Done");
+  }
+
+  function openTeamSetup() {
+    page = "Workflows";
+    status("");
+    const template = latest(state.config.workflows).find(workflow => workflow.id === "software-delivery");
+    const { leader, worker } = template ?? {};
+    edit("workflow", { mode: "leader_worker", leader, worker });
+  }
+
+  function workflowFields() {
+    const value = editor.value;
+    const team = value.mode === "leader_worker";
+    const topology = el("fieldset", "stack", el("legend", "", "Workflow mode"),
+      el("div", "session-modes", modes.map(([key, label]) => {
+        const choice = input("radio", key);
+        choice.name = "workflow-mode";
+        choice.id = "workflow-mode-" + key;
+        choice.checked = value.mode === key;
+        choice.onchange = () => {
+          value.mode = key;
+          render();
+          document.getElementById(choice.id)?.focus();
+        };
+        return field(label, choice);
+      })));
+    const roles = team ? ["leader", "worker"] : ["single"];
+    value.workers = 1;
+    return [topology, team && small("Choose a routing preset for each role. Saving the workflow leaves execution offline."),
+      roles.map(role => {
+        const ref = value[role];
+        const key = ref && ref.route + ":" + ref.revision;
+        const picker = select([["", "Choose a revision"], ...options(versions(state.config.routes, key), refKey, version)],
+          key, selected => {
+            const { id, revision } = parseRef(selected);
+            value[role] = { route: id, revision };
+            const pos = picker.id;
+            render(); document.getElementById(pos)?.focus();
+          });
+        picker.id = role + "-route";
+        picker.required = true;
+        const route = ref && get(state.config.routes, { id: ref.route, revision: ref.revision });
+        return el("fieldset", "stack session-role", el("legend", "", roleLabel(role)),
+          field(roleLabel(role) + " routing preset", picker), route && chain(route));
+      })];
+  }
+
+  function providerFields() {
+    const value = editor.value;
+    value.adapter ??= "fixture";
+    return field("Adapter", select([["fixture", "Fixture"], ["orca-agent", "Orca agent"],
+      ["gateway", "HTTP gateway (request only)"]], value.adapter, adapter => { value.adapter = adapter; }));
+  }
+  function accountFields() {
+    const value = editor.value;
+    const accounts = state.config.providers;
+    value.provider ??= accounts[0]?.id;
+    value.buckets ??= [];
+    const buckets = input("text", value.buckets.join(", "));
+    buckets.oninput = () => { value.buckets = split(buckets.value); };
+    const credential = input("text", value.credentialRef ?? "");
+    credential.oninput = () => { value.credentialRef = credential.value || null; };
+    return [field("Provider", select(options(accounts), value.provider, provider => { value.provider = provider; })),
+      field("Verified quota bucket IDs", buckets), field("Credential reference (optional)", credential),
+      small("Enter a reference name only. Fixture requests never access credentials.")];
+  }
+  function deploymentFields() {
+    const value = editor.value;
+    value.account ??= state.config.accounts[0]?.id;
+    value.host ??= "local";
+    value.model ??= null;
+    value.efforts ??= ["high"];
+    value.capabilities ??= [];
+    const model = input("text", value.model ?? "");
+    model.oninput = () => { value.model = model.value || null; };
+    const host = input("text", value.host);
+    host.required = true;
+    host.oninput = () => { value.host = host.value; };
+    const effort = input("text", value.efforts.join(", "));
+    effort.required = true;
+    effort.oninput = () => { value.efforts = split(effort.value); };
+    return [field("Account", select(options(state.config.accounts, x => x.id, x => x.label ?? x.id), value.account,
+      account => { value.account = account; })), el("div", "session-fields", field("Canonical model ID", model),
+      field("Execution host", host), field("Supported efforts", effort)),
+      el("fieldset", "stack settings", el("legend", "", "Fixture capabilities"),
+        ["workspace", "tools", "checkpoint", "fence", "coordinate"].map(capability => {
+          const enabled = input("checkbox");
+          enabled.checked = value.capabilities.includes(capability);
+          enabled.onchange = () => {
+            value.capabilities = value.capabilities.filter(x => x !== capability);
+            if (enabled.checked) value.capabilities.push(capability);
+          };
+          return field(capability, enabled);
+        }))];
+  }
+
+  function chain(route) {
+    return el("ol", "", route.candidates.filter(row => row.enabled).map(candidate => {
+      const deployment = get(state.config.deployments, { id: candidate.deployment, revision: candidate.revision });
+      const provider = deployment ? state.config.accounts.find(row => row.id === deployment.account)?.provider : null;
+      return el("li", "", [candidate.agent ?? provider ?? "agent", deployment?.model ?? deployment?.label ?? candidate.deployment,
+        candidate.effort, provider ?? "provider", candidate.surface ?? "Orca surface"].filter(Boolean).join(" · "));
+    }));
+  }
+  function routeChips(route) {
+    return el("div", "chip-row", route.candidates.map((candidate, index) => {
+      const dep = get(state.config.deployments, { id: candidate.deployment, revision: candidate.revision });
+      return [index ? el("span", "chip-arrow", "→") : null,
+        el("span", "chip" + (candidate.enabled ? "" : " chip-off"), (dep?.label ?? candidate.deployment) + " · " + candidate.effort)];
+    }).flat());
+  }
+  function routeAssignments(route) {
+    const workflows = latest(state.config.workflows).filter(workflow =>
+      ["single", "leader", "worker"].some(role => workflow[role]?.route === route.id));
+    const sessions = state.sessions.filter(session => {
+      const workflow = get(state.config.workflows, session.workflow);
+      return workflow && ["single", "leader", "worker"].some(role => workflow[role]?.route === route.id);
+    });
+    return { workflows: workflows.length, sessions: sessions.length };
+  }
+  function configCard(kind, item, details) {
+    const referenced = kind === "route" && (() => {
+      const counts = routeAssignments(item);
+      return counts.workflows > 0 || counts.sessions > 0;
+    })();
+    return card(heading(version(item)), details, row(button("Edit", () => edit(kind, item), { label: "Edit " + item.label }),
+      kind !== "deployment" && button("Duplicate", () => edit(kind, item, true), { label: "Duplicate " + item.label }),
+      button("Archive", () => {
+        editor = { kind: "archive", type: kind, value: item }; render();
+        app.querySelector("form button")?.focus();
+      }, { label: "Archive " + item.label, disabled: referenced })),
+      referenced && small("Referenced by a workflow or session pin. Unassign it first; active history is preserved."));
+  }
+  function versionsPage(kind) {
+    const isRoute = kind === "route";
+    const available = latest(isRoute ? state.config.routes : state.config.workflows);
+    return [row(heading(page), button(isRoute ? "New preset" : "New workflow", () => edit(kind), { primary: true })),
+      !isRoute && row(button("Set up leader + workers", openTeamSetup)),
+      available.map(item => configCard(kind, item, isRoute ? [routeChips(item),
+        small("Unknown quota · " + item.unknown + " · " +
+          ({ stay: "Stay on fallback", manual: "Manual failback", safe: "Return when healthy and safe" })[item.recovery ?? "stay"]),
+        small(routeAssignments(item).sessions + " assigned sessions · " + routeAssignments(item).workflows + " workflows"),
+        small(item.instructions?.trim() ? "Dedicated instructions" : "No preset instructions")] : [
+        small(item.mode === "single" ? "Single agent" : "Leader + one worker"),
+        ["single", "leader", "worker"].filter(role => item[role]).map(role => {
+          const ref = item[role];
+          const route = get(state.config.routes, { id: ref.route, revision: ref.revision });
+          return small(roleLabel(role) + " · " + (route ? version(route) : "Missing preset"));
+        })]))];
+  }
+
+  function providers() {
+    return [heading(page), row(button("Add provider", () => edit("provider"), { primary: true }),
+      button("Add account", () => edit("account")), button("Add deployment", () => edit("deployment"))),
+      state.config.providers.map(provider => card(heading(provider.label), small({
+        fixture: "Fixture adapter", gateway: "HTTP gateway · request only", "orca-agent": "Orca agent · native recovery unverified"
+      }[provider.adapter]), state.config.accounts.filter(account => account.provider === provider.id)
+        .map(account => small((account.label ?? account.id) + " · " + (account.buckets.join(", ") || "No verified quota buckets"))))),
+      latest(state.config.deployments).map(dep => configCard("deployment", dep, [small(dep.model ?? "Canonical model unresolved"),
+        small(dep.account + " · " + dep.host + " · " + dep.efforts.join(", ")), small("Quota · " +
+          (state.observations.find(item => item.scope === "deployment:" + dep.id + ":" + dep.revision && item.expiresAt > Date.now())?.status ?? "Unknown")),
+        state.config.providers.some(provider => provider.adapter === "fixture" &&
+          state.config.accounts.some(account => account.provider === provider.id && account.id === dep.account)) &&
+        row(button("Set fixture quota", () => { editor = { kind: "observe", value: dep }; render(); },
+          { label: "Set fixture quota for " + dep.label }))]))];
+  }
+
+  function assignment() {
+    const value = editor.value;
+    const initial = value.workflow;
+    const key = initial && refKey(initial);
+    const picker = select([["", "Choose a workflow revision"], ...options(versions(state.config.workflows, key), refKey, version)],
+      key, selected => {
+        value.workflow = parseRef(selected);
+        render(); document.getElementById("assign-workflow")?.focus();
+      });
+    picker.id = "assign-workflow";
+    picker.required = true;
+    const workflow = initial && get(state.config.workflows, initial);
+    const target = (label, key) => {
+      const node = input("text", value[key] ?? "");
+      node.required = true;
+      node.oninput = () => { value[key] = node.value; };
+      return field(label, node);
+    };
+    return form("Assign fixture session", [nameFields(value), field("Workflow revision", picker),
+      el("div", "session-fields", target(workflow?.mode === "leader_worker" ? "Leader task ID" : "Task ID", "task"),
+        target(workflow?.mode === "leader_worker" ? "Leader worktree ID" : "Worktree ID", "worktree")),
+      workflow?.mode === "leader_worker" && el("div", "session-fields", target("Worker task ID", "workerTask"),
+        target("Worker worktree ID", "workerWorktree"))],
+    () => execute("assign", () => ({ ...value, id: value.id ?? slug(value.label), fixture: true, native: true }),
+      "Session configured.", true), "Assign workflow");
+  }
+  function observation() {
+    const dep = editor.value;
+    const account = state.config.accounts.find(row => row.id === dep.account);
+    const scope = select([["", "This deployment"], ...account.buckets.map(bucket => [bucket, bucket])]);
+    const quota = select([["available", "Available"], ["unavailable", "Exhausted / cooling down"],
+      ["unknown", "Unknown"], ["blocked", "Adapter blocker"]]);
+    const minutes = input("number", 30);
+    minutes.min = 1; minutes.max = 1440; minutes.required = true;
+    return form("Set fixture quota", [small(dep.label), field("Scope", scope), field("Status", quota),
+      field("Valid for minutes", minutes)], () => execute("observe", () => ({ deployment: dep.id,
+      revision: dep.revision, bucket: scope.value, status: quota.value, minutes: minutes.valueAsNumber }),
+      "Fixture observation recorded.", true), "Record observation");
+  }
+  function roleCard(session, slot, overview) {
+    const args = { session: session.id, role: slot.role, epoch: slot.epoch };
+    const receipt = slot.attempt;
+    return el("div", "stack settings", el("div", "between", el("h3", "", roleLabel(slot.role)),
+      el("span", "pill " + (slot.phase === "held" ? "warn" : ""), statuses[slot.phase] ?? slot.phase)),
+      small(slot.preset + " · Epoch " + slot.epoch),
+      receipt && small("Effective · " + receipt.model + " · " + receipt.effort),
+      slot.checkpoint && small("Checkpoint · " + slot.checkpoint.boundary),
+      slot.ownedAt && small("Context · " + Math.max(0, Math.floor((Date.now() - slot.ownedAt) / 60_000)) + " min / 240 min"),
+      slot.wait && small("Waiting for " + slot.wait.kind + " · " + slot.wait.target),
+      slot.reason && small(slot.reason),
+      !overview && !session.terminal && row(
+        ["configured", "waiting", "handoff"].includes(slot.phase) &&
+          button(slot.phase === "handoff" ? "Resume fixture" : "Dispatch fixture",
+            () => execute("dispatch", () => args, "See the role and History for the routing result."), { primary: true }),
+        slot.phase === "reconcile" && button("Reconcile receipt", () => execute("reconcile", () => args, "Receipt checked.")),
+        slot.phase === "fencing" && button("Verify fixture fence", () => execute("recover", () => args, "Fixture fence confirmed.")),
+        slot.phase === "active" && button("Save checkpoint", () => {
+          editor = { kind: "checkpoint", args }; render();
+        }),
+        slot.phase === "active" && slot.checkpoint?.epoch === slot.epoch && button("Prepare recovery", () => {
+          editor = { kind: "recover", args }; render();
+        })));
+  }
+  function sessionCard(session, overview = false) {
+    const workflow = get(state.config.workflows, session.workflow);
+    return card(heading(session.label), small((workflow ? version(workflow) : "Missing workflow") + " · " +
+      (session.terminal ? "Closed" : "Fixture")), session.roles.map(slot => roleCard(session, slot, overview)),
+      !overview && !session.terminal && session.roles.every(slot => slot.phase === "configured") && row(
+        button("Reassign", () => {
+          const worker = session.roles.find(slot => slot.role === "worker");
+          editor = { kind: "assign", value: { ...session, previous: session.revision, workerTask: worker?.task,
+            workerWorktree: worker?.worktree } };
+          render();
+        }),
+        button("Close fixture", () => { editor = { kind: "retire", value: session }; render(); })));
+  }
+  function freshObservation(scope) {
+    return state.observations.find(item => item.scope === scope && item.expiresAt > Date.now());
+  }
+  function poolStatus(account) {
+    const deps = latest(state.config.deployments).filter(dep => dep.account === account.id);
+    const scopes = [...account.buckets.map(bucket => "bucket:" + bucket),
+      ...deps.map(dep => "deployment:" + dep.id + ":" + dep.revision)];
+    const seen = scopes.map(freshObservation).filter(Boolean);
+    if (seen.some(item => item.status === "unavailable" || item.status === "blocked")) return "Limited";
+    if (seen.some(item => item.status === "available")) return "Available";
+    return "Unknown";
+  }
+  function overviewPage() {
+    const accounts = state.config.accounts;
+    const counts = { Available: 0, Limited: 0, Unknown: 0 };
+    for (const account of accounts) counts[poolStatus(account)] += 1;
+    const health = [heading("Provider health"),
+      el("div", "summary-grid", Object.entries(counts).map(([name, count]) =>
+        el("div", "card", el("p", "metric", String(count)), small(name)))),
+      ...state.config.providers.map(provider => card(heading(provider.label),
+        small("Adapter · " + provider.adapter),
+        accounts.filter(account => account.provider === provider.id).map(account =>
+          el("div", "between", el("span", "", (account.label ?? account.id) + " · " +
+            (account.buckets.join(", ") || "Quota pool unverified")),
+            el("span", "pill " + (poolStatus(account) === "Limited" ? "warn" : poolStatus(account) === "Available" ? "good" : ""),
+              poolStatus(account)))),
+        small("Usage and reset time unknown when no fresh evidence. No paid model request is used for probing.")))];
+    const profiles = [heading("Agent profiles"), small("Separate from providers. A harness/ADE such as Pi is not a provider."),
+      ...latest(state.config.deployments).map(dep => {
+        const account = state.config.accounts.find(row => row.id === dep.account);
+        const provider = state.config.providers.find(row => row.id === account?.provider);
+        const status = freshObservation("deployment:" + dep.id + ":" + dep.revision)?.status ?? "unknown";
+        return el("div", "card between", el("div", "", el("h3", "", dep.label),
+          small((provider?.label ?? "Unknown provider") + " · " + dep.host + " · " + (dep.model ?? "Profile default"))),
+          el("span", "pill", status === "unknown" ? "Unverified" : status));
+      })];
+    const harnesses = [heading("Installed agent harnesses"),
+      card(discovery?.agents?.length ? discovery.agents.map(agent =>
+        el("div", "between", el("span", "", agent.name), el("span", "pill", agent.isDefault ? "Orca default" : "Installed")))
+        : small("Harness discovery unavailable. Orca remains the source of truth for installed agents."))];
+    const activity = [heading("Recent routing activity"),
+      card(state.journal.length ? state.journal.slice(-5).reverse().map(entry =>
+        el("article", "session-event stack", el("h3", "", entry.type),
+          small(entry.session + " · " + roleLabel(entry.role) + " · " + new Date(entry.at).toLocaleString()),
+          entry.reason && small(entry.reason))) : small("No routing events recorded."))];
+    return [...health, ...harnesses, ...profiles, ...activity, ...sessionList(true)];
+  }
+  function sessionDetail(session) {
+    const workflow = get(state.config.workflows, session.workflow);
+    const rows = session.roles.map(slot => {
+      const ref = workflow?.[slot.role];
+      const route = ref && get(state.config.routes, { id: ref.route, revision: ref.revision });
+      const pending = ["reconcile", "fencing", "handoff"].includes(slot.phase);
+      return el("div", "stack settings", el("h3", "", roleLabel(slot.role)),
+        small("Assigned preset · " + (route ? version(route) : "Missing preset") + " · pinned revision (workflow " +
+          (workflow ? version(workflow) : "missing") + ")"),
+        route && routeChips(route),
+        small("Configured route: " + (slot.preset ?? "Unassigned")),
+        small("Actual owner: " + (slot.attempt ? slot.attempt.model + " · " + slot.attempt.effort + " · confirmed" :
+          pending ? "None — handoff pending, previous owner not replaced" : "None confirmed yet")),
+        el("span", "pill " + (pending ? "warn" : slot.phase === "active" ? "good" : ""),
+          pending ? "Handoff pending" : slot.phase === "active" ? "Owner confirmed" : statuses[slot.phase] ?? slot.phase),
+        route?.instructions?.trim() && small("Preset instructions · " + route.instructions),
+        (route?.candidates ?? []).filter(c => c.notes).map(c => small("Stage · " + c.notes)));
+    });
+    const events = state.journal.filter(entry => entry.session === session.id).slice(-8).reverse();
+    return card(heading("Selected session"), small(session.label + " · Assignment is not proof of protection."),
+      el("p", "callout", state.nativeBlocker), ...rows,
+      heading("Event history"),
+      events.length ? events.map(entry => el("article", "session-event stack", el("h3", "", entry.type),
+        small(roleLabel(entry.role) + " · " + new Date(entry.at).toLocaleString()), entry.reason && small(entry.reason))) :
+        small("No events for this session."));
+  }
+  function sessionList(overview) {
+    if (!overview) {
+      const query = sessionSearch.toLowerCase();
+      const visible = state.sessions.filter(session =>
+        (session.label + " " + session.id).toLowerCase().includes(query) &&
+        (sessionFilter === "all" || (sessionFilter === "closed" ? session.terminal :
+          session.roles.some(slot => slot.phase === sessionFilter))));
+      const chosen = visible.find(session => session.id === selectedSession) ?? visible[0];
+      const search = input("search", sessionSearch);
+      search.placeholder = "Search sessions…";
+      search.setAttribute("aria-label", "Search sessions");
+      search.oninput = () => { sessionSearch = search.value; render();
+        const next = app.querySelector("[aria-label='Search sessions']"); next?.focus(); next?.setSelectionRange(next.value.length, next.value.length); };
+      return [row(heading(page), button("Assign fixture", () => {
+        editor = { kind: "assign", value: {} }; render(); app.querySelector("form input")?.focus();
+      }, { primary: true })),
+      row(search, field("Filter", select([["all", "All"], ["configured", "Configured"], ["active", "Active"],
+        ["handoff", "Handoff pending"], ["closed", "Closed"]], sessionFilter, value => { sessionFilter = value; render(); }))),
+      small(state.sessions.length + " sessions · " + visible.length + " shown"),
+      ...visible.map(session => {
+        const cardNode = sessionCard(session, false);
+        cardNode.addEventListener("click", event => {
+          if (event.target.closest("button,select,input,textarea,a")) return;
+          selectedSession = session.id; render();
+        });
+        if (chosen?.id === session.id) cardNode.classList.add("selected-card");
+        return cardNode;
+      }),
+      visible.length === 0 && card(small("No matching sessions.")),
+      chosen && sessionDetail(chosen)];
     }
-  } catch {
-    notify("The saved snapshot could not be opened.");
+    return [row(heading(page), !overview && button("Assign fixture", () => {
+      editor = { kind: "assign", value: {} }; render(); app.querySelector("form input")?.focus();
+    }, { primary: true })),
+    overview && card(heading("Leader + workers"), small("Give the leader and the worker separate fallback chains."),
+      row(button("Set up leader + workers", openTeamSetup, { primary: true }))),
+    card(el("div", "between", el("h3", "", "Controller"), el("span", "pill mode", "Fixture available")),
+      small(state.nativeBlocker),
+      overview && small("Watchdog · Read-only check at " + new Date(state.watchdog.checkedAt).toLocaleTimeString()),
+      overview && state.watchdog.due.map(item => small(item.session + " · " + roleLabel(item.role) + " · " + item.reason))),
+    (overview ? state.sessions.filter(session => !session.terminal).slice(-4) : state.sessions)
+      .map(session => sessionCard(session, overview)),
+    state.sessions.length === 0 && card(small("No sessions assigned.")),
+    overview && card(el("h3", "", "Legacy routing"),
+      state.legacy ? small(state.legacy.presets.length + " legacy presets copied for review. " +
+        (state.legacy.reservation ? "An existing reservation was retained." : "No prior reservation found.")) :
+        button("Import legacy settings for review", () => execute("migrate", () => ({}), "Legacy settings retained.")))];
   }
-  const current = document.activeElement?.getAttribute("aria-current");
+
+  function history() {
+    return [heading(page), field("Session", select([["", "All sessions"], ...options(state.sessions)], historyFilter,
+      value => { historyFilter = value; render(); app.querySelector("main select")?.focus(); })),
+    card(state.journal.length ? state.journal.filter(entry => !historyFilter || entry.session === historyFilter).slice(-80).reverse().map(entry =>
+      el("article", "session-event stack", el("h3", "", entry.type), small(entry.session + " · " + roleLabel(entry.role) +
+        " · " + new Date(entry.at).toLocaleString()), entry.reason && small(entry.reason),
+      entry.requested && small("Requested · " + entry.requested.model + " · " + entry.requested.effort),
+      entry.receipt && small("Effective · " + entry.receipt.model + " · " + entry.receipt.effort),
+      entry.decisions?.length && el("details", "", el("summary", "", "Candidate decisions"), el("ol", "",
+        entry.decisions.map(decision => el("li", "", decision.deployment + " · " + decision.reason))))))
+      : small("No routing events recorded."))];
+  }
+
+  function recovery() {
+    const { kind, args } = editor;
+    const boundary = input("text", "safe-boundary");
+    boundary.required = true;
+    const reason = select([["quota", "Quota exhausted"], ["context", "Context exhausted"], ["deadline", "Four-hour deadline"],
+      ["transient", "Transient rate limit"]]);
+    const seconds = input("number", 60);
+    seconds.min = 1; seconds.max = 3600;
+    const retryDelay = field("Retry delay in seconds", seconds);
+    retryDelay.hidden = true;
+    reason.onchange = () => { retryDelay.hidden = reason.value !== "transient"; };
+    if (kind === "checkpoint") return form("Save fixture checkpoint", field("Boundary ID", boundary),
+      () => execute("checkpoint", () => ({ ...args, boundary: boundary.value }), "Checkpoint saved.", true),
+      "Save checkpoint");
+    return form("Prepare fixture recovery", [small("Fence the current fixture executor and keep the same task and checkpoint."),
+      field("Recovery reason", reason), retryDelay],
+    () => execute("recover", () => ({ ...args, reason: reason.value, seconds: seconds.valueAsNumber }),
+      "Fixture executor fenced.", true), "Fence fixture executor");
+  }
+
+  function region() {
+    if (page === "Tasks") return taskContainer;
+    if (!state) return card(heading("Routing controller"), small(bridge ? "Connecting…" : "Open Delivery Control in Orca."));
+    if (editor?.kind === "assign") return assignment();
+    if (editor?.kind === "observe") return observation();
+    if (["checkpoint", "recover"].includes(editor?.kind)) return recovery();
+    if (editor?.kind === "retire") {
+      const session = editor.value;
+      return form("Close fixture session", small(session.label + " will release its fixture reservations."),
+        () => execute("retire", () => ({ session: session.id, previous: session.revision }), "Fixture closed.", true),
+        "Close fixture");
+    }
+    if (editor?.kind === "archive") {
+      const { value, type } = editor;
+      return form("Archive " + value.label, small("Existing sessions keep their pinned versions."),
+        () => execute("archive", () => ({ kind: type, id: value.id, revision: value.revision }), "Archived.", true),
+        "Archive configuration");
+    }
+    if (editor) return versionEditor();
+    return ({ Overview: overviewPage, Workflows: () => versionsPage("workflow"),
+      "Routing presets": () => versionsPage("route"), "Providers & models": providers,
+      Sessions: () => sessionList(false), History: history })[page]();
+  }
+
+  function render() {
+    const nav = select(pages.map(page => [page, page]), page, selected => {
+      page = selected; editor = null; status("");
+      render();
+      if (page === "Tasks") {
+        taskViews ??= createTaskViews(taskContent, taskFeedback);
+        taskViews.show();
+      }
+      document.getElementById("session-navigation")?.focus();
+    });
+    nav.id = "session-navigation";
+    const mark = el("span", "mark", "⇄");
+    mark.setAttribute("aria-hidden", "true");
+    const tabs = el("nav", "dc-tabs", primaryTabs.map(([target, text]) => {
+      const tab = button(text, () => { page = target; editor = null; status(""); render();
+        if (page === "Tasks") { taskViews ??= createTaskViews(taskContent, taskFeedback); taskViews.show(); } });
+      if (page === target) tab.setAttribute("aria-current", "page");
+      return tab;
+    }));
+    tabs.setAttribute("aria-label", "Main navigation");
+    const content = el("main", "session-content", region());
+    const firstTitle = content.querySelector("h2");
+    if (firstTitle) firstTitle.tabIndex = -1;
+    app.replaceChildren(el("header", "session-header", el("div", "brand", mark, el("h1", "", "Delivery Control")),
+      tabs, el("nav", "session-nav", field("Section", nav))), content);
+    feedback.hidden = page === "Tasks";
+  }
   render();
-  if (current === "page") root.querySelector("[aria-current=page]").focus();
-})();
-
+  async function connect() {
+    try {
+      state = await request("read");
+      discovery = await request("discovery").catch(() => null);
+      if (page !== "Tasks") render();
+      status("");
+    }
+    catch (error) {
+      status(error.message, true);
+      feedback.append(button("Retry connection", connect));
+    }
+  }
+  if (bridge) void connect();
+}
+</script>
+<script>
+const app = document.getElementById("app");
+const feedback = document.getElementById("feedback");
+const rehearsal = location.protocol === "file:" &&
+  new URLSearchParams(location.search).has("controller") && !window.orca?.plugin?.request;
+if (rehearsal) createTaskViews(app, feedback, true).show();
+else initializePanel(app, feedback);
 </script>
 </body>
 </html>

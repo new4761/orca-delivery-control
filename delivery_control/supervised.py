@@ -9,13 +9,13 @@ import stat
 import uuid
 
 from . import live, orca_source
-from .policy import canonical, digest
+from .policy import MUSE_QUOTA_DEFAULTS, canonical, digest
 from .presets import pin, require
 from .store import Hold
 
 
 TRIAL_MODELS = {"Muse Spark 1.3": "muse", "Terra 6.1": "codex"}
-QUOTA_POLICY = {"five_hour": "wait", "weekly": "failover"}
+QUOTA_POLICY = MUSE_QUOTA_DEFAULTS
 LOCAL = {"kind": "local", "hostId": "local"}
 
 
@@ -69,14 +69,21 @@ def read_private(path, limit):
         return content
 
 
-def prepare(controller, fixture_task, directory, run, worktree, *, five_hour=QUOTA_POLICY["five_hour"]):
-    require(five_hour in ("wait", "failover"), "Invalid five-hour quota policy")
+def prepare(controller, fixture_task, directory, run, worktree, *, five_hour=None):
+    require(five_hour in (None, "wait", "failover"), "Invalid five-hour quota policy")
     pinned = controller.session_policy(fixture_task)
     require(controller.task(fixture_task)["role"] == "worker", "The trial requires a worker preset")
     rows = [row for row in pinned["body"]["roles"]["worker"]["models"] if row["enabled"]]
+    routing = pinned["body"]["routing"]
     require([row["alias"] for row in rows[:2]] == list(TRIAL_MODELS)
-            and pinned["body"]["routing"]["fallback_enabled"],
+            and routing["fallback_enabled"],
             "Choose an enabled Muse-first, Codex-second worker preset with fallback enabled")
+    configured_quota = routing.get("muse_quota")
+    require(configured_quota is None or five_hour in (None, configured_quota["five_hour"]),
+            "The five-hour override conflicts with the pinned preset quota policy")
+    quota = dict(configured_quota or QUOTA_POLICY)
+    if five_hour is not None:
+        quota["five_hour"] = five_hour
     path = Path(worktree).resolve(strict=True)
     require(path.is_dir() and run.strip(), "An exact local worktree and Orca run are required")
     launches = {row["provider_hint"]: {"agent": row["provider_hint"],
@@ -85,7 +92,6 @@ def prepare(controller, fixture_task, directory, run, worktree, *, five_hour=QUO
     require(trial.is_relative_to(path) and trial != path, "Place the new trial directory inside the target worktree")
     trial.mkdir(mode=0o700)
     trial = private_directory(trial)
-    quota = dict(QUOTA_POLICY, five_hour=five_hour)
     plan = dict(nonce=uuid.uuid4().hex, preset=pin(pinned), launches=launches,
                 worktree="path:" + str(path), quota=quota, run_hash=digest(run))
     spec = spec_text(plan, trial / "checkpoint.txt")
@@ -121,15 +127,21 @@ def exact_worker(run, task, dispatch_id, provider, plan, runtime):
     return record
 
 
-def task_attempts(run, task_id, runtime):
+def task_attempts(run, task_id, runtime, *, reader=None, verify_older=False):
+    reader = reader or orca_source.read
     cursor, seen, attempts = None, set(), []
     while True:
         options = ["--cursor", cursor] if cursor else []
-        result, page_runtime = orca_source.read("worker-list", "--run", run, "--include-remote", *options)
+        result, page_runtime = reader("worker-list", "--run", run, "--include-remote", *options)
         require(page_runtime == runtime and result.get("warnings") in (None, [])
                 and (result.get("scope") or {}).get("run") == run, "Could not verify complete Orca worker history")
-        attempts.extend(row.get("dispatchId") for row in result["workers"]
-                        if row.get("runId") == run and row.get("taskId") == task_id)
+        for row in result["workers"]:
+            if row.get("runId") != run or row.get("taskId") != task_id:
+                continue
+            if verify_older and attempts:
+                require(row.get("dispatchStatus") == "failed" and row.get("terminalState") == "released",
+                        "Another dispatch for the enrolled task is still live or retained")
+            attempts.append(row.get("dispatchId"))
         page = result["page"]
         if page.get("hasMore") is False:
             return attempts

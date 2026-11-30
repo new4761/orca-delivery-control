@@ -1,0 +1,261 @@
+{
+  "providers": [
+    {
+      "id": "claude",
+      "adapter": "orca-agent",
+      "label": "Claude"
+    },
+    {
+      "id": "codex",
+      "adapter": "orca-agent",
+      "label": "Codex"
+    },
+    {
+      "id": "muse",
+      "adapter": "orca-agent",
+      "label": "Muse"
+    }
+  ],
+  "accounts": [
+    {
+      "id": "claude-account",
+      "provider": "claude",
+      "buckets": [],
+      "credentialRef": null
+    },
+    {
+      "id": "codex-account",
+      "provider": "codex",
+      "buckets": [],
+      "credentialRef": null
+    },
+    {
+      "id": "muse-account",
+      "provider": "muse",
+      "buckets": [],
+      "credentialRef": null
+    }
+  ],
+  "deployments": [
+    {
+      "id": "astra-6_2",
+      "revision": 1,
+      "label": "Astra 6.2",
+      "account": "codex-account",
+      "model": null,
+      "host": "local",
+      "efforts": [
+        "high"
+      ],
+      "capabilities": []
+    },
+    {
+      "id": "sol-6_2",
+      "revision": 1,
+      "label": "Sol 6.2",
+      "account": "codex-account",
+      "model": null,
+      "host": "local",
+      "efforts": [
+        "high"
+      ],
+      "capabilities": []
+    },
+    {
+      "id": "wonder-1_0",
+      "revision": 1,
+      "label": "Wonder 1.0",
+      "account": "muse-account",
+      "model": null,
+      "host": "local",
+      "efforts": [
+        "high"
+      ],
+      "capabilities": []
+    },
+    {
+      "id": "opus-5_5",
+      "revision": 1,
+      "label": "Opus 5.5",
+      "account": "claude-account",
+      "model": null,
+      "host": "local",
+      "efforts": [
+        "high"
+      ],
+      "capabilities": []
+    },
+    {
+      "id": "terra-6_1",
+      "revision": 1,
+      "label": "Terra 6.1",
+      "account": "codex-account",
+      "model": null,
+      "host": "local",
+      "efforts": [
+        "high"
+      ],
+      "capabilities": []
+    },
+    {
+      "id": "muse-spark-1_3",
+      "revision": 1,
+      "label": "Muse Spark 1.3",
+      "account": "muse-account",
+      "model": null,
+      "host": "local",
+      "efforts": [
+        "high"
+      ],
+      "capabilities": []
+    },
+    {
+      "id": "sonnet-5_5",
+      "revision": 1,
+      "label": "Sonnet 5.5",
+      "account": "claude-account",
+      "model": null,
+      "host": "local",
+      "efforts": [
+        "high"
+      ],
+      "capabilities": []
+    }
+  ],
+  "workflows": [
+    {
+      "id": "single-balanced",
+      "revision": 1,
+      "mode": "single",
+      "single": {
+        "route": "balanced",
+        "revision": 1
+      },
+      "label": "Single Balanced"
+    },
+    {
+      "id": "single-deep",
+      "revision": 1,
+      "mode": "single",
+      "single": {
+        "route": "deep-reasoning",
+        "revision": 1
+      },
+      "label": "Single Deep reasoning"
+    },
+    {
+      "id": "codex-wonder",
+      "revision": 1,
+      "mode": "single",
+      "single": {
+        "route": "codex-to-wonder",
+        "revision": 1
+      },
+      "label": "Codex to Wonder"
+    },
+    {
+      "id": "software-delivery",
+      "revision": 1,
+      "mode": "leader_worker",
+      "leader": {
+        "route": "deep-reasoning",
+        "revision": 1
+      },
+      "worker": {
+        "route": "balanced",
+        "revision": 1
+      },
+      "label": "Software delivery",
+      "workers": 1
+    }
+  ],
+  "routes": [
+    {
+      "id": "codex-to-wonder",
+      "revision": 1,
+      "candidates": [
+        {
+          "deployment": "terra-6_1",
+          "revision": 1,
+          "effort": "high",
+          "enabled": true,
+          "agent": "codex",
+          "surface": "chat"
+        },
+        {
+          "deployment": "wonder-1_0",
+          "revision": 1,
+          "effort": "high",
+          "enabled": true,
+          "agent": "muse",
+          "surface": "chat"
+        }
+      ],
+      "unknown": "hold",
+      "retryLimit": 1,
+      "instructions": "Continue unfinished work. Preserve the original task, progress, file changes and test results, and provide test evidence before completion.",
+      "recovery": "stay",
+      "label": "Codex → Wonder"
+    },
+    {
+      "id": "deep-reasoning",
+      "revision": 1,
+      "candidates": [
+        {
+          "deployment": "astra-6_2",
+          "revision": 1,
+          "effort": "high",
+          "enabled": true
+        },
+        {
+          "deployment": "sol-6_2",
+          "revision": 1,
+          "effort": "high",
+          "enabled": true
+        },
+        {
+          "deployment": "wonder-1_0",
+          "revision": 1,
+          "effort": "high",
+          "enabled": true
+        },
+        {
+          "deployment": "opus-5_5",
+          "revision": 1,
+          "effort": "high",
+          "enabled": true
+        }
+      ],
+      "unknown": "hold",
+      "retryLimit": 1,
+      "label": "Deep reasoning"
+    },
+    {
+      "id": "balanced",
+      "revision": 1,
+      "candidates": [
+        {
+          "deployment": "terra-6_1",
+          "revision": 1,
+          "effort": "high",
+          "enabled": true
+        },
+        {
+          "deployment": "muse-spark-1_3",
+          "revision": 1,
+          "effort": "high",
+          "enabled": true
+        },
+        {
+          "deployment": "sonnet-5_5",
+          "revision": 1,
+          "effort": "high",
+          "enabled": true
+        }
+      ],
+      "unknown": "hold",
+      "retryLimit": 1,
+      "label": "Balanced"
+    }
+  ]
+}

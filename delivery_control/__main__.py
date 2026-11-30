@@ -12,7 +12,7 @@ import time
 from .controller import Controller
 from .fakes import FixtureAdapters
 from .handoff import build_handoff, markdown
-from . import live, orca_source, supervised
+from . import claude, live, orca_source, supervised, supervisor_cli
 from .policy import bind_fixture, defaults, route, validate
 from .scenario import exercise
 from .snapshot import read_snapshot
@@ -82,8 +82,8 @@ def parse():
     prepare.add_argument("--trial", type=Path, required=True, help="New private trial directory")
     prepare.add_argument("--worktree", type=Path, required=True)
     prepare.add_argument("--run", required=True, help="Exact run created separately in the local Orca runtime")
-    prepare.add_argument("--five-hour", choices=("wait", "failover"), default=supervised.QUOTA_POLICY["five_hour"],
-                         help="Five-hour quota policy for this disposable trial")
+    prepare.add_argument("--five-hour", choices=("wait", "failover"),
+                         help="Set the five-hour action when the assigned preset has no Muse quota policy")
     supervised_check = commands.add_parser("supervised-check", help="Read Orca evidence for an exact preset trial")
     supervised_check.add_argument("--trial", type=Path, required=True)
     supervised_check.add_argument("--run", required=True)
@@ -91,6 +91,7 @@ def parse():
     phase = supervised_check.add_mutually_exclusive_group()
     phase.add_argument("--retry-reason", choices=("safe_boundary", "context_exhausted", "quota_denied"))
     phase.add_argument("--replacement")
+    supervisor_cli.add_commands(commands)
     for name in ("live-quota", "live-resume", "live-start", "live-continue"):
         command = commands.add_parser(name)
         if name != "live-continue":
@@ -107,7 +108,7 @@ def parse():
     start.add_argument("--single-worker", action="store_true",
                        help="Use only the selected worker provider for this standalone task")
     start.add_argument("--probe-muse", action="store_true",
-                       help="Allow a primary Muse probe and one retry after a reported reset if quota stays unknown")
+                       help="Allow a primary Muse probe and one reset retry when the native CLI reports no usage")
     resume = commands.choices["live-resume"]
     resume.add_argument("--from-provider", choices=live.MODELS, required=True)
     resume.add_argument("--reason", choices=("safe_boundary", "context_exhausted", "quota_denied"),
@@ -140,6 +141,9 @@ def parse():
 def main():
     args = parse()
     try:
+        if args.command in ("supervised-spec", "supervised-checkpoint", "supervised-serve"):
+            supervisor_cli.run(args, emit)
+            return
         if args.command == "live-orca-check":
             emit(orca_source.verify(args.dispatch, args.from_provider))
             return
@@ -151,7 +155,9 @@ def main():
             if args.command == "live-quota":
                 policy = {"five_hour": args.five_hour, "weekly": args.weekly}
                 with tempfile.TemporaryDirectory() as cwd:
-                    emit({provider: live.observe(provider, cwd, policy) for provider in live.MODELS})
+                    observations = {provider: live.observe(provider, cwd, policy) for provider in live.MODELS}
+                    observations["claude"] = claude.observe(cwd)
+                    emit(observations)
                 return
             if args.state is None:
                 raise Hold("Provide --state with a private directory for this checkpoint")

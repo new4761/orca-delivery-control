@@ -38,7 +38,7 @@ class SupervisedTrialTests(unittest.TestCase):
         reader.start()
         self.addCleanup(reader.stop)
 
-    def prepare_trial(self, name, *, five_hour="wait"):
+    def prepare_trial(self, name, *, five_hour=None):
         self.trial = self.worktree / name
         supervised.prepare(self.controller, "slice:worker", self.trial, "run", self.worktree, five_hour=five_hour)
         self.plan = json.loads((self.trial / "plan.json").read_text())
@@ -150,6 +150,35 @@ class SupervisedTrialTests(unittest.TestCase):
             result = supervised.check(self.trial, "run", "source", retry_reason="quota_denied")
             self.assertEqual(result["status"], "held_for_quota")
             quota.assert_called_once_with("muse", self.trial.resolve(), {"five_hour": "failover", "weekly": "failover"})
+
+    def test_preset_quota_applies_to_the_exact_version_on_retry(self):
+        self.body["routing"]["muse_quota"] = {"five_hour": "failover", "weekly": "wait"}
+        self.controller.save_preset(self.owner, "trial", "Trial", 2, self.body)
+        pin = self.controller.assign_preset(self.owner, "slice:worker", "trial", 2, expected=self.pin)
+        self.body["routing"]["muse_quota"] = dict(supervised.QUOTA_POLICY)
+        self.controller.save_preset(self.owner, "trial", "Trial", 3, self.body)
+        with self.assertRaisesRegex(Hold, "conflicts with the pinned preset"):
+            self.prepare_trial("conflicting-override", five_hour="wait")
+        self.prepare_trial("pinned-quota")
+        self.assertEqual(self.plan["preset"], pin)
+        self.assertEqual(self.plan["quota"], {"five_hour": "failover", "weekly": "wait"})
+        self.task.update(status="failed", dispatch_id=None)
+        self.attempts = ["source"]
+        windows = [{"minutes": 300, "used": 100, "reset": 200}]
+
+        def observe(provider, _directory, policy):
+            if provider == "codex":
+                return {"status": "ready"}
+            return supervised.live.quota_decision(windows, False, policy, 100)
+
+        with patch.object(supervised.live, "observe", side_effect=observe) as quota:
+            self.assertEqual(supervised.check(self.trial, "run", "source", retry_reason="quota_denied")["status"],
+                             "retry_ready")
+            quota.reset_mock()
+            windows.append({"minutes": 10080, "used": 100, "reset": 300})
+            self.assertEqual(supervised.check(self.trial, "run", "source", retry_reason="quota_denied")["status"],
+                             "held_for_quota")
+            quota.assert_called_once_with("muse", self.trial.resolve(), self.plan["quota"])
 
     def test_wrong_run_or_task_spec_holds(self):
         with self.assertRaisesRegex(Hold, "different Orca run"):
