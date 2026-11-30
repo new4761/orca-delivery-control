@@ -27,6 +27,7 @@ await page.exposeFunction("gatewayRequest",async(name,value)=>{
   const response=await nativeRequest(name,value);
   if(scenario==="mismatch" && name==="supervisor.read") response.build="old";
   if(scenario==="stale" && name==="sessions.discovery") response.result.readings.forEach(r=>{r.observedAt=Date.now()-3600000;});
+  if(scenario==="unknown" && name==="sessions.discovery") response.result.readings.forEach(r=>{r.status="unknown";r.reason=null;r.observedAt=null;});
   return response;
 });
 await page.addInitScript(()=>{window.orca={plugin:{request:(n,v)=>window.gatewayRequest(n,v)}};});
@@ -48,7 +49,7 @@ try {
   await page.goto(url);
   await btn("View Meta details").waitFor();
   await page.getByText("Supervisor connected",{exact:true}).waitFor();
-  assert.deepEqual(await page.getByRole("navigation",{name:"Main navigation"}).locator("button").allTextContents(),["Providers","Presets","Workers"]);
+  assert.deepEqual(await page.getByRole("navigation",{name:"Main navigation"}).locator("button").allTextContents(),["Providers","Presets","Workflows","Workers"]);
   assert.equal(await label("Section").count(),0);
   if (process.argv.includes("--held")) {
     await btn("Workers").click();await btn("Inspect worker").click();
@@ -76,23 +77,25 @@ try {
   await stage(1,"codex","gpt-6.1-terra");await stage(2,"muse","muse-wonder-1.0");
   await label("Dedicated instructions").fill("Resume from the acknowledged checkpoint.");
   await btn("Check readiness").click();await capture("two-stages-360-dark");
-  await btn("Save revision").click();await btn("Edit Sequential native").click();await stage(3,"muse","muse-spark-1.3");
+  await btn("Save preset").click();await btn("Edit Sequential native").click();await stage(3,"muse","muse-spark-1.3");
   await btn("Edit stage 3").click();await btn("Move stage 3 up").focus();await page.keyboard.press("Enter");await btn("Done").click();await capture("three-stages-360-dark");
   for(let i=4;i<=8;i++)await stage(i,"codex","gpt-6.2-sol");
   await btn("Check readiness").click();await page.setViewportSize({width:500,height:860});await capture("eight-stages-500-dark");
-  await btn("Save revision").click();await btn("Edit Sequential native").waitFor();
+  await btn("Save preset").click();await btn("Edit Sequential native").waitFor();
   const rows=(await nativeRequest("sessions.read")).result.config.routes.filter(r=>r.id==="sequential-native");
   assert.deepEqual(rows.map(r=>[r.revision,r.candidates.length,r.instructions]),[[1,2,"Resume from the acknowledged checkpoint."],[2,8,"Resume from the acknowledged checkpoint."]]);
-  await btn("Duplicate Sequential native").click();await btn("Edit stage 8").click();await btn("Remove stage 8").click();await btn("Save revision").click();
+  await btn("Edit Sequential native").locator("xpath=ancestor::section[1]").getByText("Details & actions",{exact:true}).click();
+  await btn("Duplicate Sequential native").click();await btn("Edit stage 8").click();await btn("Remove stage 8").click();await btn("Save preset").click();
+  await btn("Edit Sequential native copy").locator("xpath=ancestor::section[1]").getByText("Details & actions",{exact:true}).click();
   await btn("Archive Sequential native copy").click();await btn("Archive configuration").click();
   await page.getByText("Archived.",{exact:true}).waitFor();
   assert.equal(await btn("Edit Sequential native copy").count(),0);
   assert.deepEqual((await nativeRequest("supervisor.read")).tasks,[]);
   assert.deepEqual((await nativeRequest("activity.read")).workers,[]);
   assert.ok(calls.every(n=>["supervisor.read","sessions.discovery","sessions.read","activity.read","sessions.save","sessions.archive","workers.review","workers.bots","workers.items"].includes(n)));
-  for(const mode of ["missing","mismatch","stale"]) {
+  for(const mode of ["missing","mismatch","stale","unknown"]) {
     scenario=mode;await page.reload();await btn("View Meta details").waitFor();
-    if(mode==="stale") await page.getByText("Stale",{exact:true}).first().waitFor();
+    if(mode==="stale" || mode==="unknown") await page.getByText(mode==="stale" ? "Stale" : "Unknown",{exact:true}).first().waitFor();
     else await page.getByText(mode==="missing" ? "supervisor.read unavailable" : "Loaded build mismatch · old",{exact:true}).waitFor();
   }
   assert.deepEqual(errors,[]);

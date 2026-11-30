@@ -14,6 +14,7 @@ const empty = (title, detail) => card(el("h3", "", title), small(detail));
 let routeDetail = null, workerDetail = null, providerDetail = null;
 let supervisor = null, connection = "Connecting", lastRead = null, inventory = null;
 let supervisorFlight, discoveryFlight, checking = false, lookup = null, lookupSeq = 0, review = false;
+let providerSearch = "", providerFilter = "all", presetSearch = "";
 let workerSearch = "", workerFilter = "all", reviewTask = "", reviewPin = "";
 const enrolled = () => supervisor?.tasks ?? [];
 const fresh = t => Number.isFinite(t) && Date.now() >= t && Date.now() - t <= 300_000;
@@ -40,7 +41,7 @@ function health(r) {
   if (!r.observedAt) return "Unknown";
   return ({ ready: "Available", limited: "Limited" })[r.status] ?? "Unknown";
 }
-const tone = s => s === "Limited" || s === "Auth required" ? "warn" : s === "Available" ? "good" : "";
+const tone = s => ["Limited", "Auth required", "Stale", "Unavailable"].includes(s) ? "warn" : s === "Available" ? "good" : "";
 async function raw(method, args = null, timeoutMs = 12000) {
   if (!bridge?.request) throw Error("Open the panel in Orca.");
   return bridge.request(method, args, { timeoutMs });
@@ -77,14 +78,15 @@ function loadDiscovery() {
 function updatePanel() {
   if (!mayPaint()) return;
   const focused = document.activeElement;
-  const expanded = new Set(Array.from(app.querySelectorAll("details[open] > summary")).map(s=>s.textContent));
+  const disclosureKey = summary => summary.closest("[data-route-id]")?.dataset.routeId + "/" + summary.textContent;
+  const expanded = new Set(Array.from(app.querySelectorAll("details[open] > summary"), disclosureKey));
   const cursor = focused?.type === "search" ? focused.selectionStart : null;
   const elements = () => Array.from(app.querySelectorAll("button,input,summary,select,h2"));
   const name = e => e.getAttribute("aria-label") || e.textContent;
   const match = app.contains(focused) && { tag:focused.tagName, name:name(focused), index:elements().indexOf(focused) };
   render();
   for (const summary of app.querySelectorAll("details > summary")) {
-    if (expanded.has(summary.textContent)) summary.parentElement.open = true;
+    if (expanded.has(disclosureKey(summary))) summary.parentElement.open = true;
   }
   if (match) {
     const candidates = elements();
@@ -95,34 +97,50 @@ function updatePanel() {
     }
   }
 }
+function viewingPresets() {
+  return (page === "Presets" || page === "Workflows") && !busy && !editor && !routeDetail;
+}
+async function refreshPresets() {
+  if (!viewingPresets()) return;
+  const before = state;
+  try {
+    const snapshot = await request("read");
+    if (viewingPresets() && state === before && JSON.stringify(snapshot.config) !== JSON.stringify(before?.config)) {
+      state = snapshot;
+      render();
+    }
+  } catch { if (viewingPresets()) status("Could not refresh saved presets.", true); }
+}
 async function refresh(manual = false) {
   if (!bridge?.request) { connection = "Supervisor disconnected"; render(); return; }
   const jobs = [loadSupervisor(), loadDiscovery(), raw("activity.read").then(r => { inventory = r; }).catch(() => { inventory = null; })];
   for (const j of jobs) j.then(updatePanel);
-  await Promise.all(jobs);
+  await Promise.all([...jobs, refreshPresets()]);
   if (manual && primaryTabs.includes(page) && !editor) render();
 }
 function connectionStrip() {
   const labels = { not_enrolled: "No workers enrolled", runtime_unverified: "Runtime profile unverified",
     starting: "Resident starting", unavailable: "Ledger read failed", observed: enrolled().length + " enrolled" };
-  return card(between(el("strong", "", supervisor ? "Supervisor connected" : connection),
-    button("Refresh", () => refresh(true))),
-    small(supervisor ? labels[supervisor.status] ?? "Unrecognized status" : "Build unverified"),
+  const ok = verifiedReport();
+  return el("section", "connection-line", between(row(el("span", "status-dot " + (ok ? "good" : "")),
+    el("strong", "", supervisor ? "Supervisor connected" : connection)),
+    button("Refresh", () => refresh(true))), small(supervisor ? (labels[supervisor.status] ?? "Unrecognized status") + (ok ? " · Fresh readback" : " · Unverified or stale") : "Build unverified"),
     disclosure("Connection details", grid(pair("Version", supervisor?.version ?? expected.version),
       pair("Build",supervisor?.build),pair("Last bridge read",when(lastRead)),
-      pair("Observation",supervisor && fresh(supervisor.observedAt) ? "Fresh" : "Pending or stale"))));
-
+      pair("Observation",ok ? "Fresh" : "Pending or stale"))));
 }
-function meter(label, w, detailed) {
+function meter(label, w, current) {
   const amount = w?.used_percent;
   const bar = el("div", "meter", el("i"));
   if (Number.isFinite(amount)) bar.firstChild.style.width = Math.min(100, Math.max(0, amount)) + "%";
-  if (amount >= 100) bar.classList.add("at-limit");
-  return el("div", "quota-window", between(small(label), el("strong", "", Number.isFinite(amount) ? amount + "%" : "—")),
-    bar, detailed && w && small(w.reset_at ? "Reset " + when(w.reset_at * 1000) : w.reset_label ?? "Reset unreported"));
+  if (!current || !Number.isFinite(amount)) bar.classList.add("historical");
+  else if (amount >= 100) bar.classList.add("at-limit");
+  return el("div", "quota-window", between(small(label + " used"), el("strong", "", Number.isFinite(amount) ? amount + "%" : "—")),
+    bar, small(w?.reset_at ? "Reset " + when(w.reset_at * 1000) : w?.reset_label ?? "Reset unreported"));
 }
 function providerCard(id, detailed = false) {
   const r = reading(id), h = health(r), accounts = accountsFor(id), label = upstream(id);
+  const agent = agentRows().find(a => a.id === id);
   const system = accounts.find(a => a.id === "system");
   const source = r?.source ?? "No authoritative reader";
   const identity = row(el("span", "provider-mark", label.charAt(0)), el("div", "", el("h3", "", label),
@@ -135,9 +153,11 @@ function providerCard(id, detailed = false) {
     open.className = "provider-open"; open.append(header);
   }
   return card(open, Object.keys(stats).length ? el("div", "window-grid",
-    Object.entries(stats).map(([key,w]) => meter(({five_hour:"Five-hour",weekly:"Weekly"})[key] ?? key.replaceAll("_"," "),w,detailed))) :
+    Object.entries(stats).map(([key,w]) => meter(({five_hour:"Five-hour",weekly:"Weekly"})[key] ?? key.replaceAll("_"," "),w,["Available","Limited"].includes(h)))) :
     detailed && small(h === "Unsupported" ? "This ADE has no native quota reader." : "No matching usage observation"),
-    detailed ? [grid(pair("Authentication", r?.auth ?? system?.auth), pair("ADE", harness(id)),
+    Object.keys(stats).length > 0 && !["Available","Limited"].includes(h) && small("Historical / unverified quota — not a current availability claim."),
+    detailed ? [grid(pair("Authentication", r?.auth ?? system?.auth), pair("Installed agent", agent?.name ?? harness(id)),
+      pair("Launch surfaces", agent?.surfaces?.join(" / ") || null),
       pair("Quota scope",r?.group),pair("Evidence",source),pair("Observed",when(r?.observedAt))),
       system?.active === false && small("These windows cover the system CLI account."),
       el("h3", "", "Native accounts"), accounts.map(a => small(a.name + " · " + (a.active == null ? "selection unverified" : a.active ? "selected" : "inactive"))),
@@ -148,12 +168,13 @@ function providerCard(id, detailed = false) {
 }
 function goAdvanced(target) {
   page = target; editor = null; status(""); renderFocus();
+  if (target === "Workflows") void refreshPresets();
   if (page === "Tasks") { taskViews ??= createTaskViews(taskContent, taskFeedback); taskViews.show(); }
 }
-function advanced() {
-  const entries = [["Providers & models","Legacy registry"],["Workflows","Role workflows"],["History","Legacy journal"]];
+function legacyData() {
+  const entries = [["Providers & models","Legacy registry"],["History","Legacy journal"]];
   if (state?.adapterKind === "fixture") entries.push(["Overview","Fixture lab"]);
-  return disclosure("Advanced configuration", row(entries.map(([target,label]) => button(label, () => goAdvanced(target)))),
+  return disclosure("Legacy data", row(entries.map(([target,label]) => button(label, () => goAdvanced(target)))),
     state && !state.legacy && button("Import legacy settings for review", () => execute("migrate", () => ({}), "Legacy settings retained.")),
     state?.legacy && disclosure("Imported legacy data",state.legacy.presets.map(p=>small(p.name + " · v" + p.revision)),
       state.legacy.reservation ? grid(pair("Recorded state",state.legacy.reservation.mode),
@@ -163,16 +184,27 @@ function advanced() {
 }
 function providersHome() {
   if (providerDetail) return [back("Providers", () => { providerDetail = null; }), heading("Provider details"),providerCard(providerDetail, true)];
-  const rank = id => ({Limited:0,Available:1,Unsupported:3})[health(reading(id))] ?? 2;
+  const rank = id => ({Limited:0,"Auth required":0,Stale:0,Unavailable:0,Available:1,Unknown:2,Unsupported:3})[health(reading(id))] ?? 2;
   const ids = agentRows().map(a => a.id).sort((a,b) => rank(a)-rank(b));
-  return [connectionStrip(), heading("Provider health"), ids.length > 0 && el("div","health-totals",["Available","Limited","Other"].map(label =>
-      el("div","health-total",el("strong",tone(label),String(ids.filter(id => {
-        const h = health(reading(id)); return label === "Other" ? !["Limited","Available"].includes(h) : h === label;
-      }).length)),small(label)))), ids.length ? ids.map(id => providerCard(id)) :
-    empty(discoveryFlight ? "Reading native providers…" : "Provider discovery unavailable", "Orca discovers installed ADEs and their native accounts."),
-    disclosure("Installed ADEs · " + agentRows().length, agentRows().map(a => small(a.name + " · " + a.surfaces.join(" / ")))),
+  const buckets = [["all","All"],["available","Available"],["attention","Needs attention"],["unsupported","No reader"]];
+  const fits = id => {const h=health(reading(id)); return providerFilter === "all" || (providerFilter === "available" && h === "Available") ||
+    (providerFilter === "attention" && !["Available","Unsupported"].includes(h)) || (providerFilter === "unsupported" && h === "Unsupported");};
+  const count = (id) => ({all:ids.length,available:ids.filter(x=>health(reading(x))==="Available").length,
+    attention:ids.filter(x=>!["Available","Unsupported"].includes(health(reading(x)))).length,unsupported:ids.filter(x=>health(reading(x))==="Unsupported").length})[id];
+  const list=el("div","stack catalog-list");
+  function paintList() {
+    const matching = ids.filter(id=>fits(id) && [id,upstream(id),harness(id),agentRows().find(a=>a.id===id)?.name].join(" ").toLowerCase().includes(providerSearch.toLowerCase().trim()));
+    const native=matching.filter(id=>health(reading(id))!=="Unsupported"), other=matching.filter(id=>health(reading(id))==="Unsupported");
+    list.replaceChildren(...(native.length ? [el("h3","group-label","Native quota / status"),...native.map(id=>providerCard(id))] : []),
+      ...(other.length ? [el("h3","group-label","Installed ADEs · no quota reader"),...other.map(id=>providerCard(id))] : []),
+      ...(!matching.length ? [empty(ids.length ? "No matching providers" : discoveryFlight ? "Reading native providers…" : "Provider discovery unavailable", "Orca discovers installed ADEs and their native accounts.")] : []));
+  }
+  const search=input("search",providerSearch);search.placeholder="Search provider or ADE";search.setAttribute("aria-label","Search providers");search.oninput=()=>{providerSearch=search.value;paintList();};
+  const filters=el("div","filter-chips",buckets.map(([id,label])=>{const b=button(label + " " + count(id),()=>{providerFilter=id;render();app.querySelector('[data-provider-filter="'+id+'"]')?.focus();});b.dataset.providerFilter=id;b.setAttribute("aria-pressed",String(providerFilter===id));return b;}));
+  paintList();
+  return [connectionStrip(), heading("Providers"), small("Native ADEs, observed quota and launch capabilities."), search,filters,list,
     scopedTasks().length > 0 && disclosure("Recent watched workers", scopedTasks().slice().sort((a,b)=>(b.history?.[0]?.at ?? 0)-(a.history?.[0]?.at ?? 0)).slice(0,5).map(t =>
-      button("Item " + t.item + " · " + t.task, () => { page = "Workers"; workerDetail = t.task; renderFocus(); }))), advanced()];
+      button("Item " + t.item + " · " + t.task, () => { page = "Workers"; workerDetail = t.task; renderFocus(); }))), legacyData()];
 }
 function back(label, action) { return button("‹ " + label, () => { action(); renderFocus(); }); }
 function renderFocus() { render(); app.querySelector("main h2")?.focus(); }
@@ -184,10 +216,15 @@ function stageOf(c) {
   return {legacyLabel:d?.label, agent:c.agent ?? account?.provider ?? "", account:"system", model:d?.model ?? null, effort:c.effort ?? null, surface:c.surface ?? null};
 }
 const stageName = s => s.model ?? (s.legacyLabel ? s.legacyLabel + " · unmapped" : "Orca default model");
-const chainChips = candidates => el("div", "chip-row", candidates.map((c,i) => {
-  const s = stageOf(c);
-  return [i > 0 && el("span", "chip-arrow", "→"), el("span","chip", harness(s.agent) + " · " + stageName(s))];
-}));
+function chainChips(candidates) {
+  let enabledRank=0;
+  return el("ol","dc-chain",candidates.map((c,i)=>{
+    const s=stageOf(c), rank=c.enabled ? ++enabledRank : null;
+    return el("li","dc-chain-stage"+(c.enabled?"":" is-off"),el("span","stage-index",rank??"–"),
+      el("div","stage-copy",el("strong","",stageName(s)),small([harness(s.agent),s.effort??"Default effort",s.surface??"Orca default"].join(" · "))),
+      el("span","chain-kind",!c.enabled?"Off":rank===1?"Primary":"Fallback"));
+  }));
+}
 function readiness(c) {
   const s = stageOf(c), a = agentRows().find(row => row.id === s.agent), acct = accountsFor(s.agent).find(v => v.id === s.account);
   const r = s.account === "system" ? reading(s.agent) : null, model = r?.models?.find(m => m.id === s.model);
@@ -218,6 +255,11 @@ function openRoute(route, duplicate) {
   routeDetail = {value, previous:duplicate ? 0 : route?.revision ?? 0, node:null, check:false};
   renderFocus();
 }
+function activeRoleRefs(routeId) {
+  if (!routeId) return [];
+  return latest(state.config.workflows).flatMap(w=>(w.mode==="single"?["single"]:["leader","worker"])
+    .filter(role=>w[role]?.route===routeId).map(role=>({label:w.label,role,revision:w.revision})));
+}
 function presHome() {
   if (routeDetail) return routeEdit();
   if (editor?.kind === "archive") return region();
@@ -227,17 +269,35 @@ function presHome() {
     const a = state.config.accounts.find(a => a.id === d?.account);
     return state.config.providers.find(p => p.id === a?.provider)?.adapter !== "fixture";
   }));
-  return [between(heading("Routing presets"), button("New preset", () => openRoute(), {primary:true})),
-    !supervisor && small("A compatible supervisor bridge is required to save native revisions."),
-    routes.map(r => {
-      const pins = scopedTasks().filter(t => t.preset === r.id && t.preset_revision === r.revision).length;
+  const list=el("div","stack preset-list");
+  function paintList(){
+    const q=presetSearch.toLowerCase().trim();
+    const matched=routes.filter(r=>[r.label,...r.candidates.map(c=>{const s=stageOf(c);return [s.agent,stageName(s),s.effort].join(" ");})].join(" ").toLowerCase().includes(q));
+    list.replaceChildren(...matched.map(r => {
+      const pins = scopedTasks().filter(t => t.preset === r.id).length;
       const draft = r.candidates.some(c => c.enabled && readiness(c).issue);
-      return card(between(el("h3","",r.label),pill("v" + r.revision)), chainChips(r.candidates),
-        small([draft ? "Configuration only" : "Native stages configured",r.instructions?.trim() ? "Dedicated instructions" : "No instructions",
-          verifiedReport() ? pins + " enrolled" : "Enrollment unknown"].join(" · ")),
-        row(button("Edit", () => openRoute(r), {label:"Edit " + r.label}),button("Duplicate", () => openRoute(r,true),{label:"Duplicate " + r.label}),
-          button("Archive", () => { editor = {kind:"archive",type:"route",value:r}; renderFocus(); },{label:"Archive " + r.label})));
-    }), !routes.length && empty("No routing presets", "Create a preset to choose a primary and ordered fallback stages.")];
+      const refs = activeRoleRefs(r.id);
+      const enabled = r.candidates.filter(c=>c.enabled).length;
+      const edit=button("Edit",()=>openRoute(r),{label:"Edit " + r.label});
+      const assignment = routeAssignments(r);
+      const preset = card(between(el("h3","",r.label),row(pill("v" + r.revision),edit)),
+        small(enabled + " enabled · " + (r.candidates.length-enabled) + " off · " + (draft ? "Configuration only / mixed" : "Native stages configured")),
+        chainChips(r.candidates),
+        el("div","preset-meta",small(refs.length + " linked role"+(refs.length===1?"":"s") + " · " + (verifiedReport()?pins+" enrolled worker pin(s)":"Worker pins unverified")),
+          disclosure("Details & actions",refs.length?refs.map(ref=>small(ref.label+" · "+roleLabel(ref.role)+" · v"+ref.revision)):small("No linked roles"),
+            small(r.instructions?.trim()?"Dedicated instructions saved":"No dedicated instructions"),
+            row(button("Duplicate", () => openRoute(r,true),{label:"Duplicate " + r.label}),
+            button("Archive", () => { editor = {kind:"archive",type:"route",value:r}; renderFocus(); },{label:"Archive " + r.label,disabled:assignment.workflows>0 || assignment.sessions>0})))));
+      preset.dataset.routeId = r.id;
+      return preset;
+    }),...(!matched.length?[empty(routes.length?"No matching presets":"No routing presets",routes.length?"Try another model or preset name.":"Create a preset to choose a primary and ordered fallback stages.")]:[]));
+  }
+  const search=input("search",presetSearch);search.placeholder="Search preset or model";search.setAttribute("aria-label","Search presets");search.oninput=()=>{presetSearch=search.value;paintList();};
+  paintList();
+  return [between(heading("Routing presets"), button("New preset", () => openRoute(), {primary:true})),
+    small("Reusable native launch chains. Assign them to roles in Workflows."),
+    el("div","routing-shortcut",row(small("Assign a saved chain to a role."),button("Role workflows", () => goAdvanced("Workflows")))),
+    !supervisor && small("A compatible supervisor bridge is required to save native revisions."),search,list];
 }
 function textArea(value, onInput, max) {
   const node = el("textarea"); node.value = value ?? ""; node.maxLength = max;
@@ -261,7 +321,6 @@ function stagePicker(value, index) {
     value.candidates.splice(next,0,c);
     routeDetail.node=next; renderFocus();
   }
-  const enabled = input("checkbox");enabled.checked=c.enabled;enabled.onchange=()=>{c.enabled=enabled.checked;};
   return [back("Priority chain", () => { routeDetail.node = null; }),heading(index ? "Fallback " + index : "Primary stage"),
     card(picker("Agent development environment","agent",options(agentRows(),a=>a.id,a=>a.name),s.agent,id =>
       set({agent:id,account:accountsFor(id).find(a=>a.active)?.id ?? "system",model:null,effort:null,surface:null})),
@@ -275,7 +334,7 @@ function stagePicker(value, index) {
         v=>set({effort:v || null}), !model?.efforts.length),
       small("Orca controls authentication, Fast mode and permissions. Bot workers inherit the native surface."),
       a?.surfaceSupport === "checked_at_launch" && s.surface === "chat" && small("Orca verifies Chat support at launch."),
-      disclosure("Advanced stage options",field("Stage instructions",textArea(c.notes,v=>{c.notes=v;},500)),field("Stage enabled",enabled)),
+      disclosure("Advanced stage options",field("Stage instructions",textArea(c.notes,v=>{c.notes=v;},500))),
       row(button("Move up",()=>reposition(index-1),{disabled:index===0,label:"Move stage " + (index+1) + " up"}),
         button("Move down",()=>reposition(index+1),{disabled:index===value.candidates.length-1,label:"Move stage " + (index+1) + " down"}),
         button("Remove",()=>{value.candidates.splice(index,1);routeDetail.node=null;renderFocus();},
@@ -285,38 +344,61 @@ function stagePicker(value, index) {
 function routeEdit() {
   const {value,previous,node} = routeDetail;
   if (node !== null) return stagePicker(value,node);
-  const groups = value.candidates.filter(c => c.enabled).map(c=>readiness(c).group).filter(Boolean);
-  const identities = value.candidates.filter(c=>c.enabled).map(c=>{
+  const enabled = value.candidates.filter(c => c.enabled);
+  const groups = enabled.map(c=>readiness(c).group).filter(Boolean);
+  const identities = enabled.map(c=>{
     const s=stageOf(c);return JSON.stringify([s.agent,s.model,s.effort]);
   });
   const title = previous ? "Edit preset" : "New preset";
+  const refs=activeRoleRefs(value.id);
+  const pinned = scopedTasks().filter(t=>t.preset===value.id).length;
+  let effectiveRank=0;
+  function moveStage(index,next){const c=value.candidates.splice(index,1)[0];value.candidates.splice(next,0,c);render();app.querySelector('#stage-toggle-'+next)?.focus();}
   const save = async () => {
     if (busy) return;
-    busy = true;
+    busy = true; status("Saving preset…");
     try {
       await request("save",{kind:"route",previous,value:{...value,id:value.id ?? slug(value.label)}});
-      state = await request("read"); routeDetail=null; renderFocus(); status("Preset revision saved. Existing pins are preserved.");
+      state = await request("read"); routeDetail=null; renderFocus(); status("Preset saved. Linked workflows are up to date.");
     } catch(e) {status(e.message,true);} finally {busy=false;}
   };
-  return [back("Presets",()=>{routeDetail=null;}),heading(title),card(nameFields(value)),
-    between(el("h3","","Priority chain"),small("First eligible stage")),
-    value.candidates.map((c,i) => {
+  return [back("Presets",()=>{routeDetail=null;}),between(heading(title),pill(previous?"v"+previous+" → v"+(previous+1):"Draft")),card(nameFields(value)),
+    between(el("h3","","Priority chain"),value.candidates.length > 1 && button("Use primary only",()=>{
+      value.candidates.forEach((c,i)=>{c.enabled=i===0;});
+      render(); document.getElementById("stage-toggle-0")?.focus();
+    },{disabled:enabled.length===1 && value.candidates[0].enabled})),
+    el("div","priority-editor",value.candidates.map((c,i) => {
+      const rank=c.enabled?++effectiveRank:null;
       const s=stageOf(c), edit=button("Edit",()=>{routeDetail.node=i;renderFocus();},{label:"Edit stage " + (i+1)});edit.classList.add("stage-edit");
-      return card(between(el("strong","",i ? "Fallback " + i : "Primary"),edit),el("div","stage-model",stageName(s)),
-        small(harness(s.agent) + " · " + (s.effort ?? "Default effort") + " · " + (s.surface ?? "Default surface") + (!c.enabled ? " · Disabled" : "")),
-        small(readiness(c).eligibility));
-    }),button("Add fallback",()=>{value.candidates.push(blankStage());routeDetail.node=value.candidates.length-1;renderFocus();}),
+      const label=i ? "Fallback " + i : "Primary";
+      const toggle=button(c.enabled ? "On" : "Off",()=>{
+        c.enabled=!c.enabled;
+        render(); document.getElementById(toggle.id)?.focus();
+      },{label:label + " stage enabled"});
+      toggle.id="stage-toggle-" + i;
+      toggle.className="stage-toggle";
+      toggle.setAttribute("role","switch");
+      toggle.setAttribute("aria-checked",String(c.enabled));
+      const r=readiness(c);
+      return el("section","card stage-card"+(c.enabled?"":" is-off"),between(row(el("span","stage-index",rank??"–"),el("strong","",label)),row(toggle,edit)),el("div","stage-model",stageName(s)),
+        small(harness(s.agent) + " · " + (s.effort ?? "Default effort") + " · " + (s.surface ?? "Default surface")),
+        between(small(c.enabled?(rank===1&&i>0?"First enabled · ":"")+(r.issue??r.health+" · "+r.eligibility):"Disabled · kept for reuse"),row(
+          button("↑",()=>moveStage(i,i-1),{label:"Move chain stage "+(i+1)+" up",disabled:i===0}),
+          button("↓",()=>moveStage(i,i+1),{label:"Move chain stage "+(i+1)+" down",disabled:i===value.candidates.length-1}))));
+    })),button("Add fallback",()=>{value.candidates.push(blankStage());routeDetail.node=value.candidates.length-1;renderFocus();}),
     new Set(groups).size < groups.length && small("Stages share a quota group. Exhaustion can affect both."),
     card(field("Dedicated instructions",textArea(value.instructions,v=>{value.instructions=v;},2000))),
     disclosure("Routing policy",small("Sequential priority · hold on unverified native ownership. Bot failback is unsupported."),
-      field("Saved failback preference",select([["stay","Stay on fallback"],["manual","Manual"],["safe","At a safe boundary"]],value.recovery ?? "stay",v=>{value.recovery=v;})),
+      field("Saved failback preference (not executed by Bot)",select([["stay","Stay on fallback"],["manual","Manual"],["safe","At a safe boundary"]],value.recovery ?? "stay",v=>{value.recovery=v;})),
       small("Legacy unknown-quota preference · " + value.unknown + " · Retry limit " + value.retryLimit)),
-    routeDetail.check && card(heading("Readiness check"),value.candidates.map((c,i)=>{
+    routeDetail.check && el("section","card readiness-results",heading("Readiness check"),value.candidates.map((c,i)=>{
       const ev=readiness(c); return el("div","catalog-row",el("strong","","Stage " + (i+1) + " · " + ev.health),
         small([ev.issue ?? ev.eligibility,ev.group ?? "Scope unverified",ev.source,when(ev.time)].filter(Boolean).join(" · ")));
     }),new Set(identities).size < identities.length && small("Repeated agent, model and effort combinations require distinct profiles before Bot enrollment."),
       small("Enrollment requires the owning Bot's coordinator and a verified checkpoint.")),
-    row(button("Check readiness",()=>{routeDetail.check=true;render();}),button("Save revision",save,{primary:true,disabled:!value.candidates.length || !supervisor}))];
+    el("section","save-dock",!enabled.length && el("p","callout","Turn on at least one stage to save this preset."),small("Save updates " + refs.length + " linked role(s). Existing runs keep their pinned revisions."),
+      small(verifiedReport()?pinned+" enrolled worker pin(s) observed.":"Enrolled worker pins unverified."),
+      row(button("Check readiness",()=>{routeDetail.check=true;render();const result=app.querySelector(".readiness-results");if(result){result.tabIndex=-1;result.focus({preventScroll:true});result.scrollIntoView({block:"center"});}}),button("Save preset",save,{primary:true,disabled:!enabled.length || !supervisor})))];
 }
 function nextEligible(t) {
   return t.next_eligible ?? (t.reason === "no_eligible_profile" ? "None eligible" : "Unverified");
@@ -425,7 +507,7 @@ function enrollmentReview() {
         pair("Terminal ownership",selected.ownsTerminal ? "Native resource owned" : "Unverified"),
         pair("Checkpoint note",selected.checkpoint ?? "No checkpoint digest reported"),
         pair("Effective native launch",launch ? [launch.agent,launch.model,launch.effort].filter(Boolean).join(" / ") : null))),
-    card(field("Pinned preset",select([["","Choose a revision"],...options(routes,refKey,version)],reviewPin,v=>{reviewPin=v;render();})),
+    card(field("Preset",select([["","Choose a preset"],...options(routes,refKey)],reviewPin,v=>{reviewPin=v;render();})),
       selectedRoute && selected && small(matches ? "Primary matches the native agent, model and effort." : "Primary does not match a verified native launch."),
       selectedRoute && selectedRoute.candidates.map((c,i)=>small("Stage " + (i+1) + " · " + (readiness(c).issue ?? readiness(c).health))),
       small("Exact task spec, checkpoint file and sole owner require supervisor verification."),
@@ -454,6 +536,7 @@ function workersHome() {
   }
   const list=el("div","stack",matches());list.id="watched-list";
   return [between(heading("Watched workers"),button("Review enrollment",beginReview)),
+    small("Runtime readback · " + (verifiedReport()?"Fresh ledger observation":"Unverified or stale") + ". Only enrolled local Bot items are supervised."),
     el("div","worker-filters",field("Search workers",search),field("Show",select([["all","All states"],["pending","Pending effect"],["held","With reason"]],
       workerFilter,v=>{workerFilter=v;render();}))),list,heading("Execution events"),
     !verifiedReport() ? small("The supervisor ledger is unavailable.") : supervisor.events?.length ?
@@ -469,16 +552,20 @@ function render() {
   const primary=primaryTabs.includes(page);
   const tabs=el("nav","dc-tabs",primaryTabs.map(name=>{
     const tab=button(name,()=>{page=name;editor=null;routeDetail=null;providerDetail=null;workerDetail=null;review=false;
-      lookupSeq++;checking=false;status("");renderFocus();});
-    if(page===name)tab.setAttribute("aria-current","page");return tab;
+      lookupSeq++;checking=false;status("");renderFocus();if(name==="Presets" || name==="Workflows")void refreshPresets();});
+    const parent = primary ? page : "Providers";
+    if(parent===name)tab.setAttribute("aria-current","page");return tab;
   }));tabs.setAttribute("aria-label","Main navigation");
   let body;
   if (page==="Providers") body=providersHome();
   else if(page==="Presets") body=presHome();
   else if(page==="Workers") body=workersHome();
+  else if(page==="Workflows" && state?.adapterKind!=="fixture") {
+    body=[back("Presets",()=>{page="Presets";editor=null;}),region()];
+  }
   else {
-    const legacy=state?.adapterKind==="fixture" ? pages : ["Providers & models","Workflows","Routing presets","History"];
-    body=[back("Advanced configuration",()=>{page="Providers";editor=null;}),field("Section",select(legacy.map(p=>[p,p]),page,goAdvanced)),region()];
+    const legacy=state?.adapterKind==="fixture" ? pages : ["Providers & models","Routing presets","History"];
+    body=[back("Providers",()=>{page="Providers";editor=null;}),field("Section",select(legacy.map(p=>[p,p]),page,goAdvanced)),region()];
   }
   const main=el("main","session-content" + (primary ? " gateway-content" : ""),body);
   const title=main.querySelector("h2");if(title)title.tabIndex=-1;

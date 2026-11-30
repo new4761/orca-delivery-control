@@ -55,6 +55,32 @@ function nativeCandidate(config, row) {
   return { ...row, deployment: key, revision: 1, agent, surface, effort: effort ?? "default" };
 }
 
+const roleNames = mode => mode === "single" ? ["single"] : ["leader", "worker"];
+
+// Append one new snapshot per affected workflow, including when both roles use the same preset.
+// Assigned sessions continue to resolve the exact workflow snapshot they started with.
+export function syncWorkflowPresets(config) {
+  const routes = new Map(config.routes.map(route => [route.id, route]));
+  const workflows = new Map(config.workflows.map(workflow => [workflow.id, workflow]));
+  let changed = false;
+  for (const workflow of workflows.values()) {
+    if (workflow.archived) continue;
+    const updates = {};
+    for (const role of roleNames(workflow.mode)) {
+      const ref = workflow[role];
+      const latest = routes.get(ref?.route);
+      if (latest && !latest.archived && ref.revision !== latest.revision) {
+        updates[role] = { route: latest.id, revision: latest.revision };
+      }
+    }
+    if (Object.keys(updates).length) {
+      versioned(config.workflows, { ...workflow, ...updates }, workflow.revision);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 export function configure(config, { kind, value, previous = 0 }) {
   if (!value || !identity(value)) throw Error("Enter a name and valid ID.");
   const { id: key, label } = value;
@@ -113,13 +139,16 @@ export function configure(config, { kind, value, previous = 0 }) {
     case "workflow": {
       if (!["single", "leader_worker"].includes(value.mode)) throw Error("Choose a workflow topology.");
       const single = value.mode === "single";
-      const required = single ? ["single"] : ["leader", "worker"];
+      const required = roleNames(value.mode);
       if (!single && value.workers !== 1) throw Error("The controller currently supports one worker slot.");
       const refs = required.map(role => {
         const ref = value[role];
-        if (!ref || !revision(ref.revision) || !find(config.routes, ref.route, ref.revision) ||
-            recent(config.routes, ref.route)?.archived) throw Error("Choose an available routing preset revision for each role.");
-        return [role, { route: ref.route, revision: ref.revision }];
+        const route = recent(config.routes, ref?.route);
+        if (!route || route.archived || (ref.revision !== undefined &&
+            (!revision(ref.revision) || !find(config.routes, ref.route, ref.revision)))) {
+          throw Error("Choose an available routing preset for each role.");
+        }
+        return [role, { route: route.id, revision: route.revision }];
       });
       versioned(config.workflows, { id: key, label, mode: value.mode,
         ...(single ? {} : { workers: value.workers }), ...Object.fromEntries(refs) }, previous);

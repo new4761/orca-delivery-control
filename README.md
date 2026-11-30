@@ -1,6 +1,6 @@
 # Orca Delivery Control
 
-Delivery Control opens on **Providers**. Select a provider to see the native account scope, usage windows, observation time and model catalog. **Presets** saves ordered native stages and dedicated instructions as immutable revisions. **Workers** shows explicitly enrolled local Bot tasks from the Python supervisor and SQLite ledger. Use **Advanced configuration** for legacy registry records and role workflows.
+Delivery Control opens on **Providers**. Search by provider or agent, or filter by health. Each provider shows its native account, launch surfaces, usage windows and model catalog in its details. **Legacy data** opens the earlier registry and migration tools. **Presets** saves ordered native stages and dedicated instructions as immutable revisions. Switch individual stages on or off, or select **Use primary only** to keep one model enabled. Open **Workflows** (also available from **Presets → Role workflows**) to choose presets by name for a single agent or a leader and worker. Save a preset once to update every workflow that uses it. Runs already assigned retain their original configuration. **Workers** shows explicitly enrolled local Bot tasks from the Python supervisor and SQLite ledger. Ordinary unenrolled chats and terminals run independently.
 
 The resident uses the existing Python Bot supervisor as its only execution authority. See the [0.9.1 verification results and authority requirements](RUNTIME-0.9.1.md).
 
@@ -9,7 +9,7 @@ The resident uses the existing Python Bot supervisor as its only execution autho
 Use Orca 1.4.281 or later. Install the sidebar with:
 
 ```sh
-orca plugin install new4761/orca-delivery-control@v0.9.1 --json
+orca plugin install new4761/orca-delivery-control@v0.10.0 --json
 ```
 
 For an existing local checkout, run `orca plugin install "$PWD"` from the repository root. Orca displays the requested access and provides the approval command. The trusted worker calls the local Orca CLI to read quota and tasks and to start the selected worker. The plugin stores its failover setting and attempt records on the Mac where you enable it.

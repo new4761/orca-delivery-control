@@ -53,10 +53,10 @@ async function newWorkflow(name, team) {
   await btn("New workflow").click();
   await label("Name").fill(name);
   if (team) await page.getByRole("radio", { name: "Leader + workers", exact: true }).check();
-  await label((team ? "Leader" : "Single agent") + " routing preset").selectOption("fixture-priority:1");
-  if (team) await label("Worker routing preset").selectOption("fixture-priority-copy:1");
+  await label((team ? "Leader" : "Single agent") + " routing preset").selectOption("fixture-priority");
+  if (team) await label("Worker routing preset").selectOption("fixture-priority-copy");
   await btn("Save workflow").click();
-  await saved();
+  await saved("Workflow saved.");
 }
 async function assign(name, key, team) {
   await btn("Assign fixture").click();
@@ -73,16 +73,19 @@ async function assign(name, key, team) {
 }
 try {
   await page.goto(panel.href);
-  await page.getByText("Advanced configuration", {exact:true}).click();
+  await page.getByText("Legacy data", {exact:true}).click();
   await btn("Fixture lab").click();
   await page.getByText("Fixture available", { exact: true }).waitFor();
   await btn("Set up leader + workers").click();
   assert.equal(await label("Section").inputValue(), "Workflows");
   assert.equal(await page.getByRole("radio", { name: "Leader + workers", exact: true }).isChecked(), true);
-  assert.equal(await label("Leader routing preset").inputValue(), "deep-reasoning:1");
-  assert.equal(await label("Worker routing preset").inputValue(), "balanced:1");
-  assert.ok(await page.getByText(/Wonder 1\.0 · high/).isVisible());
-  assert.ok(await page.getByText(/Muse Spark 1\.3 · high/).isVisible());
+  assert.equal(await label("Leader routing preset").inputValue(), "deep-reasoning");
+  assert.equal(await label("Worker routing preset").inputValue(), "balanced");
+  for (const model of ["Wonder 1.0", "Muse Spark 1.3"]) {
+    const stage = page.locator(".role-assignment li").filter({hasText:model}).first();
+    assert.ok(await stage.isVisible());
+    assert.match(await stage.innerText(), /high/);
+  }
   assert.deepEqual((await controller.read()).sessions, []);
   await capture("leader-worker-setup");
   await page.getByRole("radio", { name: "Single agent", exact: true }).check();
@@ -124,10 +127,10 @@ try {
   await btn("Edit Fixture priority").click();
   await btn("Move down Fixture B").click();
   await btn("Save new revision").click();
-  await saved("Saved a new revision. Existing sessions keep their pinned version.");
+  await saved();
   controller = createSessionRouting({ storage });
   await page.reload();
-  await page.getByText("Advanced configuration", {exact:true}).click();
+  await page.getByText("Legacy data", {exact:true}).click();
   await btn("Fixture lab").click();
   await page.getByText("Fixture available", { exact: true }).waitFor();
   await nav("Sessions");

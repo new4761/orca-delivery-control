@@ -223,6 +223,20 @@ main, header > .brand, header > .tabs { width: 100%; max-width: 760px; margin-in
   border: 1px solid var(--line); background: var(--paper); border-radius: 6px; padding: 6px 9px; }
 .catalog-row { display: grid; gap: 2px; padding-block: 6px; border-top: 1px solid var(--line); overflow-wrap:anywhere; }
 .stage-model, .catalog-row code { font: 12px/1.5 ui-monospace,monospace; overflow-wrap: anywhere; }
+.stage-toggle {
+  display: inline-flex; align-items: center; gap: 6px; position: relative;
+  min-height: 32px; padding: 4px 7px; border: 0; background: transparent;
+}
+.stage-toggle::before {
+  content: ""; width: 26px; height: 16px; border-radius: 12px;
+  border: 1px solid var(--muted); background: var(--paper); box-sizing: border-box;
+}
+.stage-toggle::after {
+  content: ""; position: absolute; inset-inline-start: 10px; top: calc(50% - 5px);
+  width: 10px; height: 10px; border-radius: 50%; background: var(--muted);
+}
+.stage-toggle[aria-checked="true"]::before { background: var(--accent); border-color: var(--accent); }
+.stage-toggle[aria-checked="true"]::after { inset-inline-start: 20px; background: var(--accent-ink); }
 .gateway-content .detail-grid dd { font-size: 12px; }
 .gateway-content > .stack { gap: 10px; }
 .health-totals { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; }
@@ -246,12 +260,67 @@ main, header > .brand, header > .tabs { width: 100%; max-width: 760px; margin-in
 .gateway-content .provider-open h3 { margin:0; }
 .gateway-content input[type="search"] { min-width:0; width:100%; }
 
+/* Gateway sidebar */
+.session-header {position:sticky;top:0;z-index:5;padding:10px 12px 0;}
+.session-header .brand {gap:8px;}
+.dc-tabs {margin-top:5px;}
+.dc-tabs button,.dc-tabs button[aria-current="page"] {min-width:0;padding-inline:3px;font-size:12px;min-height:39px;}
+.gateway-content {padding:12px;gap:10px;}
+.gateway-content .card {padding:10px;border-radius:9px;}
+.gateway-content .small {font-size:12px;}
+.connection-line {display:grid;gap:4px;padding:3px 0 8px;border-bottom:1px solid var(--line);}
+.connection-line .gateway-details {border:0;padding:0;}
+.connection-line button {min-height:32px;}
+.status-dot {height:7px;width:7px;border-radius:50%;background:var(--muted);flex:none;}
+.status-dot.good {background:var(--good);}
+.filter-chips {display:flex;flex-wrap:wrap;gap:5px;}
+.filter-chips button {font-size:11.5px;min-height:32px;padding:4px 7px;}
+.filter-chips button[aria-pressed="true"] {border-color:var(--accent);color:var(--accent);background:var(--subtle);font-weight:650;}
+.group-label {font-size:11px;text-transform:uppercase;letter-spacing:.045em;color:var(--muted);margin:5px 0 0;font-weight:650;}
+.catalog-list,.preset-list {gap:8px;}
+.gateway-content .meter.historical i {background:var(--muted);}
+.quota-window .small:last-child {font-size:11px;line-height:1.3;}
+.routing-shortcut {border-bottom:1px solid var(--line);padding-bottom:8px;}
+.routing-shortcut .row {justify-content:space-between;}
+.routing-shortcut button {min-height:32px;}
+.session-content .dc-chain {list-style:none;padding:0;display:grid;gap:0;min-width:0;}
+.dc-chain-stage {position:relative;display:grid;grid-template-columns:23px minmax(0,1fr) auto;gap:8px;align-items:start;padding:7px 0;min-width:0;}
+.dc-chain-stage:not(:last-child)::after {content:"";position:absolute;left:11px;top:29px;bottom:-6px;width:1px;background:var(--line);}
+.stage-index {width:23px;height:23px;display:grid;place-items:center;border:1px solid var(--line);border-radius:6px;flex:none;color:var(--accent);background:var(--subtle);font-size:12px;font-weight:650;font-variant-numeric:tabular-nums;}
+.stage-copy {min-width:0;display:grid;gap:2px;}
+.stage-copy strong,.stage-model {overflow-wrap:anywhere;font-family:ui-monospace,monospace;font-size:12px;line-height:1.4;font-weight:600;}
+.chain-kind {font-size:10.5px;color:var(--muted);padding-top:2px;white-space:nowrap;}
+.is-off .stage-index {color:var(--muted);background:transparent;}
+.is-off .stage-copy strong,.stage-card.is-off .stage-model {color:var(--muted);}
+.preset-meta {border-top:1px solid var(--line);padding-top:7px;display:grid;gap:3px;}
+.preset-meta .gateway-details {border:0;padding:0;}
+.preset-meta summary {padding-block:3px;}
+.priority-editor {display:grid;gap:6px;min-width:0;}
+.stage-card .between:last-child {align-items:flex-start;}
+.stage-card .between:last-child > .small {flex:1 1 140px;}
+.stage-card .between:last-child button {min-width:33px;min-height:32px;padding:3px 8px;}
+.stage-card .stage-toggle {min-height:34px;}
+.save-dock {position:sticky;bottom:0;z-index:4;background:var(--paper);border:1px solid var(--line);border-radius:9px;padding:10px;display:grid;gap:5px;box-shadow:0 -5px 15px color-mix(in srgb,var(--base) 65%,transparent);}
+.save-dock .row {align-items:stretch;}
+.save-dock .row button {flex:1 1 125px;min-height:38px;}
+.role-assignment {border:1px solid var(--line);border-radius:8px;padding:9px;}
+.workflow-mode {color:var(--muted);font-size:12px;}
+.workflow-role-preview {border-top:1px solid var(--line);padding-top:7px;min-width:0;}
+.workflow-role-preview > .between {align-items:baseline;}
+.workflow-role-preview > .between .small {text-align:end;}
+.gateway-content .session-form .row > button.primary {flex:1 1 auto;}
+.gateway-content .session-form .row > button {min-height:38px;}
+.gateway-content .worker-filters {grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:8px;}
+@media(max-width:360px){.gateway-content {padding-inline:10px}.dc-tabs button,.dc-tabs button[aria-current="page"]{font-size:11.5px}.dc-chain-stage{gap:6px}.chain-kind{font-size:10px}.stage-card .between>.row{gap:4px}}
+html:has(.session-header) { scroll-padding-top: 90px; }
+html:has(.save-dock) { scroll-padding-bottom: 155px; }
+
 </style>
 </head>
 <body>
 <div id="app"></div>
 <div id="feedback" role="status" aria-live="polite"></div>
-<script id="defaults" type="application/json">{"policy": {"schema_version": 1, "description": "Proposed inert draft; NOT an Orca config file. Provider hints are unverified.", "revision": 1, "mode": "dry_run", "live_activation_approved": false, "routing": {"strategy": "strict_priority", "fallback_enabled": true, "single_worker_fallback": false, "parallel_fallback": false, "standby_mode": "inactive", "unknown_availability": "hold_and_refresh", "failback": "next_safe_boundary", "temporary_rate_limit": "wait", "auth_failure": "owner_decision", "all_unavailable": "checkpoint_and_wait", "auto_account_switch": false, "auto_spend_credits": false, "api_billing_fallback": false, "allow_unlisted_models": false}, "roles": {"leader": {"max_active_per_goal": 1, "models": [{"rank": 1, "alias": "Astra 6.2", "provider_hint": "codex", "effort": "high", "enabled": true, "mapping_verified": false, "provider_model_id": null, "account_ref": null, "host_ref": null, "quota_bucket_ids": []}, {"rank": 2, "alias": "Sol 6.2", "provider_hint": "codex", "effort": "high", "enabled": true, "mapping_verified": false, "provider_model_id": null, "account_ref": null, "host_ref": null, "quota_bucket_ids": []}, {"rank": 3, "alias": "Wonder 1.0", "provider_hint": "muse", "effort": "high", "enabled": true, "mapping_verified": false, "provider_model_id": null, "account_ref": null, "host_ref": null, "quota_bucket_ids": []}, {"rank": 4, "alias": "Opus 5.5", "provider_hint": "claude", "effort": "high", "enabled": true, "mapping_verified": false, "provider_model_id": null, "account_ref": null, "host_ref": null, "quota_bucket_ids": []}]}, "worker": {"max_active_per_goal": 1, "models": [{"rank": 1, "alias": "Terra 6.1", "provider_hint": "codex", "effort": "high", "enabled": true, "mapping_verified": false, "provider_model_id": null, "account_ref": null, "host_ref": null, "quota_bucket_ids": []}, {"rank": 2, "alias": "Muse Spark 1.3", "provider_hint": "muse", "effort": "high", "enabled": true, "mapping_verified": false, "provider_model_id": null, "account_ref": null, "host_ref": null, "quota_bucket_ids": []}, {"rank": 3, "alias": "Sonnet 5.5", "provider_hint": "claude", "effort": "high", "enabled": true, "mapping_verified": false, "provider_model_id": null, "account_ref": null, "host_ref": null, "quota_bucket_ids": []}]}}, "context": {"max_age_seconds": 14400, "automatic_clear": false, "continuation_storage": "external_durable", "require_checkpoint": true}, "polling": {"local_seconds": 15, "external_seconds": 60, "provider_seconds": 60, "max_backoff_seconds": 900, "continuous_enabled": false, "native_wakes_enabled": false}, "safety": {"external_mutations": "manual_exact_owner_approval", "require_verified_launch_receipt": true, "reconcile_unknown_actions": true, "require_fencing": true}}, "fixture": {"schema_version": 1, "source": "fixture", "mode": "dry_run", "observed_at": "2026-11-29T07:46:28+00:00", "observed_ts": 1795938388.143952, "goal": {"id": "fixture-pos-101", "item": "fixture-item-101", "owner": "ISUS", "scope": "fixture/pos", "phase": "PR_VERIFICATION", "status": "WAITING_EXTERNAL", "item_version": 1, "paused": 0, "target": "fixture/pos#101 · head-b"}, "wait": {"kind": "ci", "target": "PR #101 · head-b", "reason": "PR #101 · head-b", "next_due": null}, "evidence_count": 23, "slots": [{"role": "leader", "bot": "ISUS", "task": "slice-101:leader", "worktree": "fixture/checkout:leader", "model": "Sol 6.2", "acquired": 1795938388.143952, "state": "waiting", "epoch": 2, "context": "context:slice-101:leader:2", "dispatch": "slice-101:leader:2", "last_switch": "quota", "next_eligible": null, "provider": "codex", "effort": "high", "effective": "fixture-sol-6.2", "account": "Fixture account"}, {"role": "worker", "bot": "ID", "task": "slice-101:worker", "worktree": "fixture/checkout", "model": "Muse Spark 1.3", "acquired": 1795938388.143952, "state": "fenced", "epoch": 2, "context": "context:slice-101:worker:2", "dispatch": "slice-101:worker:2", "last_switch": "quota", "next_eligible": null, "provider": "muse", "effort": "high", "effective": "fixture-muse-spark-1.3", "account": "Fixture account"}], "active_revision": 1, "draft_revision": 1, "active_order": {"leader": {"models": [{"alias": "Astra 6.2", "enabled": true}, {"alias": "Sol 6.2", "enabled": true}, {"alias": "Wonder 1.0", "enabled": true}, {"alias": "Opus 5.5", "enabled": true}]}, "worker": {"models": [{"alias": "Terra 6.1", "enabled": true}, {"alias": "Muse Spark 1.3", "enabled": true}, {"alias": "Sonnet 5.5", "enabled": true}]}}, "providers": [{"name": "codex", "models": [{"model": "fixture-terra-6.1", "alias": "Terra 6.1", "scope": "Specific model", "status": "exhausted", "observed": 1795938388.143952, "expires": 1795938688.143952, "reset": 1795945588.143952}, {"model": "fixture-astra-6.2", "alias": "Astra 6.2", "scope": "Specific model", "status": "exhausted", "observed": 1795938388.143952, "expires": 1795938688.143952, "reset": 1795945588.143952}, {"model": "fixture-sol-6.2", "alias": "Sol 6.2", "scope": "Specific model", "status": "ready", "observed": 1795938388.143952, "expires": 1795938688.143952, "reset": null}], "source": "Fixture observation", "account": "Fixture account"}, {"name": "muse", "models": [{"model": "fixture-muse-spark-1.3", "alias": "Muse Spark 1.3", "scope": "Specific model", "status": "ready", "observed": 1795938388.143952, "expires": 1795938688.143952, "reset": null}, {"model": "fixture-wonder-1.0", "alias": "Wonder 1.0", "scope": "Specific model", "status": "ready", "observed": 1795938388.143952, "expires": 1795938688.143952, "reset": null}], "source": "Fixture observation", "account": "Fixture account"}, {"name": "claude", "models": [{"model": "fixture-sonnet-5.5", "alias": "Sonnet 5.5", "scope": "Specific model", "status": "ready", "observed": 1795938388.143952, "expires": 1795938688.143952, "reset": null}, {"model": "fixture-opus-5.5", "alias": "Opus 5.5", "scope": "Specific model", "status": "ready", "observed": 1795938388.143952, "expires": 1795938688.143952, "reset": null}], "source": "Fixture observation", "account": "Fixture account"}], "history": [{"seq": 23, "ts": 1795938388.143952, "event": "wait_started", "target": "PR #101 · head-b", "detail": {"kind": "ci"}, "digest": "264d2ebf19d18a4d95a3080e7c05405f7991aa5e9de426a9d577080257b0abb0"}, {"seq": 22, "ts": 1795938388.143952, "event": "pr_linked", "target": "fixture/pos#101", "detail": {"head": "head-b", "base": "base"}, "digest": "53bfc8482f46f5b0d9fd96c34e9de5ff7457c484e1ee1f3feb9bb2833b49b87f"}, {"seq": 21, "ts": 1795938388.143952, "event": "implementation_verified", "target": "fixture-pos-101", "detail": {}, "digest": "60d0e1e8c8ad5680475dd70d623a2e8f0a2dcfd1fa3b1d0b43152598eca2a7ec"}, {"seq": 20, "ts": 1795938388.143952, "event": "fence_verified", "target": "slice-101:worker:2", "detail": {}, "digest": "c9f5f5509994e2b968dac4416530afef12b214783eaa4b9f4687ce609b463ff2"}, {"seq": 19, "ts": 1795938388.143952, "event": "continuation_held", "target": "slice-101:worker:2", "detail": {"reason": "early", "checkpoint": "slice-101:worker:2:checkpoint:1"}, "digest": "2ebd028d574bab27ce62fdfa1604f33497d1e931e622c6cc52091cd2324cb5a6"}, {"seq": 18, "ts": 1795938388.143952, "event": "launch_claimed", "target": "slice-101:worker:2", "detail": {"model": "Muse Spark 1.3"}, "digest": "320177094c5cc6bfbf145074c965f11ad2933be987d0010f2b1c82cab17a5f9c"}, {"seq": 17, "ts": 1795938388.143952, "event": "continuation_claimed", "target": "slice-101:worker:1:continue", "detail": {"dispatch": "slice-101:worker:2"}, "digest": "a838fdbbda03f29b72b21d2005b37d697dc7731cb0346fe3ada1827f3a98b221"}, {"seq": 16, "ts": 1795938388.143952, "event": "launch_intent", "target": "slice-101:worker:2", "detail": {"role": "worker", "bot": "ID", "model": "Muse Spark 1.3", "previous": "Terra 6.1", "reason": "quota", "task": "slice-101:worker", "host": "fixture-host"}, "digest": "f750327ea21f9b0ac6d20d549c5e1b3ae9e25ea72d0d7d081d4755619ada265a"}, {"seq": 15, "ts": 1795938388.143952, "event": "fence_verified", "target": "slice-101:worker:1", "detail": {}, "digest": "2b7db8a6e23a4a0b8d264af58aa3a4586ac3485501caab0e92c080a326b9ac94"}, {"seq": 14, "ts": 1795938388.143952, "event": "continuation_held", "target": "slice-101:worker:1", "detail": {"reason": "quota", "checkpoint": "slice-101:worker:1:checkpoint:1"}, "digest": "88ebc3d1b82b7f05f03d5208c6be6b66f8f31f6147afd14a36595f9985f2541c"}, {"seq": 13, "ts": 1795938388.143952, "event": "launch_claimed", "target": "slice-101:leader:2", "detail": {"model": "Sol 6.2"}, "digest": "d47975fbf66c71f190433f081388bd02dac2ce8bac653d2bf5cdd2efa9dc04da"}, {"seq": 12, "ts": 1795938388.143952, "event": "continuation_claimed", "target": "slice-101:leader:1:continue", "detail": {"dispatch": "slice-101:leader:2"}, "digest": "de8d867a11691d69c08e25a1d8df50d767b45ebeb05e97f6c406ff482eb982d2"}, {"seq": 11, "ts": 1795938388.143952, "event": "launch_intent", "target": "slice-101:leader:2", "detail": {"role": "leader", "bot": "ISUS", "model": "Sol 6.2", "previous": "Astra 6.2", "reason": "quota", "task": "slice-101:leader", "host": "fixture-host"}, "digest": "d2b288caa2ee2694a01cad65d37e6caf2a101b457257c286a555842d66132db7"}, {"seq": 10, "ts": 1795938388.143952, "event": "fence_verified", "target": "slice-101:leader:1", "detail": {}, "digest": "1c0da6cfae12f6bfe5b1e5f98c7f715effbea3b58f9638f132cf52e25a180225"}, {"seq": 9, "ts": 1795938388.143952, "event": "continuation_held", "target": "slice-101:leader:1", "detail": {"reason": "quota", "checkpoint": "slice-101:leader:1:checkpoint:2"}, "digest": "276e54c80a8cdf53e1dcb8d348d18289b19e771790ad2a03254490014dc5db7c"}, {"seq": 8, "ts": 1795938388.143952, "event": "owner_wait_cleared", "target": "Approve checkout scope", "detail": {}, "digest": "1e885affa743efe2e228656621ee4bd7b47936f5b8932bb05d62d9e38818f015"}, {"seq": 7, "ts": 1795938388.143952, "event": "wait_started", "target": "Approve checkout scope", "detail": {"kind": "owner"}, "digest": "90c022f8619a4f32c60fec19ef9fe3b073e99165f75258dcabfab3353f8f544a"}, {"seq": 6, "ts": 1795938388.143952, "event": "launch_claimed", "target": "slice-101:worker:1", "detail": {"model": "Terra 6.1"}, "digest": "02e6ccccdce0567ac38d06e2e8cd4cbc278e86daf7e8d9af8f581e086678b7fe"}, {"seq": 5, "ts": 1795938388.143952, "event": "launch_intent", "target": "slice-101:worker:1", "detail": {"role": "worker", "bot": "ID", "model": "Terra 6.1", "reason": "initial", "task": "slice-101:worker", "host": "fixture-host"}, "digest": "f9764243fcc849330c6962c73261a0623a19756e3bda76adc15483d39d7b57db"}, {"seq": 4, "ts": 1795938388.143952, "event": "launch_claimed", "target": "slice-101:leader:1", "detail": {"model": "Astra 6.2"}, "digest": "b613a1d0f8a1771aa63114f8a3bbd825074fac38a83d50063f772bad41596035"}, {"seq": 3, "ts": 1795938388.143952, "event": "launch_intent", "target": "slice-101:leader:1", "detail": {"role": "leader", "bot": "ISUS", "model": "Astra 6.2", "reason": "initial", "task": "slice-101:leader", "host": "fixture-host"}, "digest": "13381b5cbdcff4d42c47ba83735e7eb7579f65067a56a9e46c5b6620de8a3a95"}, {"seq": 2, "ts": 1795938388.143952, "event": "slice_prepared", "target": "slice-101", "detail": {}, "digest": "0b66c85983f03522d1b03dc8cb853b2ef8fe7da75dea03ee88b6bc3b14b995bc"}, {"seq": 1, "ts": 1795938388.143952, "event": "goal_admitted", "target": "fixture-pos-101", "detail": {}, "digest": "0e8b5d37faa4a38939a4386849097e6a6d0760f0f6b938b7d597fb9b10a43e29"}], "pending_actions": [], "held_contexts": [{"id": "slice-101:worker:2:continue", "cause": "early", "checkpoint_id": "slice-101:worker:2:checkpoint:1", "context": "context:slice-101:worker:2", "task_id": "slice-101:worker", "phase": "IMPLEMENTATION"}], "poll": {"due": 1795938403.143952, "last_success": 1795938388.143952, "reason": null}}, "version": "0.9.1", "build": "2b37d98b05b99dbc69b49b93bc7c924746091a78fe596d80fdac2d1b347ada59"}</script>
+<script id="defaults" type="application/json">{"policy": {"schema_version": 1, "description": "Proposed inert draft; NOT an Orca config file. Provider hints are unverified.", "revision": 1, "mode": "dry_run", "live_activation_approved": false, "routing": {"strategy": "strict_priority", "fallback_enabled": true, "single_worker_fallback": false, "parallel_fallback": false, "standby_mode": "inactive", "unknown_availability": "hold_and_refresh", "failback": "next_safe_boundary", "temporary_rate_limit": "wait", "auth_failure": "owner_decision", "all_unavailable": "checkpoint_and_wait", "auto_account_switch": false, "auto_spend_credits": false, "api_billing_fallback": false, "allow_unlisted_models": false}, "roles": {"leader": {"max_active_per_goal": 1, "models": [{"rank": 1, "alias": "Astra 6.2", "provider_hint": "codex", "effort": "high", "enabled": true, "mapping_verified": false, "provider_model_id": null, "account_ref": null, "host_ref": null, "quota_bucket_ids": []}, {"rank": 2, "alias": "Sol 6.2", "provider_hint": "codex", "effort": "high", "enabled": true, "mapping_verified": false, "provider_model_id": null, "account_ref": null, "host_ref": null, "quota_bucket_ids": []}, {"rank": 3, "alias": "Wonder 1.0", "provider_hint": "muse", "effort": "high", "enabled": true, "mapping_verified": false, "provider_model_id": null, "account_ref": null, "host_ref": null, "quota_bucket_ids": []}, {"rank": 4, "alias": "Opus 5.5", "provider_hint": "claude", "effort": "high", "enabled": true, "mapping_verified": false, "provider_model_id": null, "account_ref": null, "host_ref": null, "quota_bucket_ids": []}]}, "worker": {"max_active_per_goal": 1, "models": [{"rank": 1, "alias": "Terra 6.1", "provider_hint": "codex", "effort": "high", "enabled": true, "mapping_verified": false, "provider_model_id": null, "account_ref": null, "host_ref": null, "quota_bucket_ids": []}, {"rank": 2, "alias": "Muse Spark 1.3", "provider_hint": "muse", "effort": "high", "enabled": true, "mapping_verified": false, "provider_model_id": null, "account_ref": null, "host_ref": null, "quota_bucket_ids": []}, {"rank": 3, "alias": "Sonnet 5.5", "provider_hint": "claude", "effort": "high", "enabled": true, "mapping_verified": false, "provider_model_id": null, "account_ref": null, "host_ref": null, "quota_bucket_ids": []}]}}, "context": {"max_age_seconds": 14400, "automatic_clear": false, "continuation_storage": "external_durable", "require_checkpoint": true}, "polling": {"local_seconds": 15, "external_seconds": 60, "provider_seconds": 60, "max_backoff_seconds": 900, "continuous_enabled": false, "native_wakes_enabled": false}, "safety": {"external_mutations": "manual_exact_owner_approval", "require_verified_launch_receipt": true, "reconcile_unknown_actions": true, "require_fencing": true}}, "fixture": {"schema_version": 1, "source": "fixture", "mode": "dry_run", "observed_at": "2026-11-29T07:46:28+00:00", "observed_ts": 1795938388.143952, "goal": {"id": "fixture-pos-101", "item": "fixture-item-101", "owner": "ISUS", "scope": "fixture/pos", "phase": "PR_VERIFICATION", "status": "WAITING_EXTERNAL", "item_version": 1, "paused": 0, "target": "fixture/pos#101 · head-b"}, "wait": {"kind": "ci", "target": "PR #101 · head-b", "reason": "PR #101 · head-b", "next_due": null}, "evidence_count": 23, "slots": [{"role": "leader", "bot": "ISUS", "task": "slice-101:leader", "worktree": "fixture/checkout:leader", "model": "Sol 6.2", "acquired": 1795938388.143952, "state": "waiting", "epoch": 2, "context": "context:slice-101:leader:2", "dispatch": "slice-101:leader:2", "last_switch": "quota", "next_eligible": null, "provider": "codex", "effort": "high", "effective": "fixture-sol-6.2", "account": "Fixture account"}, {"role": "worker", "bot": "ID", "task": "slice-101:worker", "worktree": "fixture/checkout", "model": "Muse Spark 1.3", "acquired": 1795938388.143952, "state": "fenced", "epoch": 2, "context": "context:slice-101:worker:2", "dispatch": "slice-101:worker:2", "last_switch": "quota", "next_eligible": null, "provider": "muse", "effort": "high", "effective": "fixture-muse-spark-1.3", "account": "Fixture account"}], "active_revision": 1, "draft_revision": 1, "active_order": {"leader": {"models": [{"alias": "Astra 6.2", "enabled": true}, {"alias": "Sol 6.2", "enabled": true}, {"alias": "Wonder 1.0", "enabled": true}, {"alias": "Opus 5.5", "enabled": true}]}, "worker": {"models": [{"alias": "Terra 6.1", "enabled": true}, {"alias": "Muse Spark 1.3", "enabled": true}, {"alias": "Sonnet 5.5", "enabled": true}]}}, "providers": [{"name": "codex", "models": [{"model": "fixture-terra-6.1", "alias": "Terra 6.1", "scope": "Specific model", "status": "exhausted", "observed": 1795938388.143952, "expires": 1795938688.143952, "reset": 1795945588.143952}, {"model": "fixture-astra-6.2", "alias": "Astra 6.2", "scope": "Specific model", "status": "exhausted", "observed": 1795938388.143952, "expires": 1795938688.143952, "reset": 1795945588.143952}, {"model": "fixture-sol-6.2", "alias": "Sol 6.2", "scope": "Specific model", "status": "ready", "observed": 1795938388.143952, "expires": 1795938688.143952, "reset": null}], "source": "Fixture observation", "account": "Fixture account"}, {"name": "muse", "models": [{"model": "fixture-muse-spark-1.3", "alias": "Muse Spark 1.3", "scope": "Specific model", "status": "ready", "observed": 1795938388.143952, "expires": 1795938688.143952, "reset": null}, {"model": "fixture-wonder-1.0", "alias": "Wonder 1.0", "scope": "Specific model", "status": "ready", "observed": 1795938388.143952, "expires": 1795938688.143952, "reset": null}], "source": "Fixture observation", "account": "Fixture account"}, {"name": "claude", "models": [{"model": "fixture-sonnet-5.5", "alias": "Sonnet 5.5", "scope": "Specific model", "status": "ready", "observed": 1795938388.143952, "expires": 1795938688.143952, "reset": null}, {"model": "fixture-opus-5.5", "alias": "Opus 5.5", "scope": "Specific model", "status": "ready", "observed": 1795938388.143952, "expires": 1795938688.143952, "reset": null}], "source": "Fixture observation", "account": "Fixture account"}], "history": [{"seq": 23, "ts": 1795938388.143952, "event": "wait_started", "target": "PR #101 · head-b", "detail": {"kind": "ci"}, "digest": "264d2ebf19d18a4d95a3080e7c05405f7991aa5e9de426a9d577080257b0abb0"}, {"seq": 22, "ts": 1795938388.143952, "event": "pr_linked", "target": "fixture/pos#101", "detail": {"head": "head-b", "base": "base"}, "digest": "53bfc8482f46f5b0d9fd96c34e9de5ff7457c484e1ee1f3feb9bb2833b49b87f"}, {"seq": 21, "ts": 1795938388.143952, "event": "implementation_verified", "target": "fixture-pos-101", "detail": {}, "digest": "60d0e1e8c8ad5680475dd70d623a2e8f0a2dcfd1fa3b1d0b43152598eca2a7ec"}, {"seq": 20, "ts": 1795938388.143952, "event": "fence_verified", "target": "slice-101:worker:2", "detail": {}, "digest": "c9f5f5509994e2b968dac4416530afef12b214783eaa4b9f4687ce609b463ff2"}, {"seq": 19, "ts": 1795938388.143952, "event": "continuation_held", "target": "slice-101:worker:2", "detail": {"reason": "early", "checkpoint": "slice-101:worker:2:checkpoint:1"}, "digest": "2ebd028d574bab27ce62fdfa1604f33497d1e931e622c6cc52091cd2324cb5a6"}, {"seq": 18, "ts": 1795938388.143952, "event": "launch_claimed", "target": "slice-101:worker:2", "detail": {"model": "Muse Spark 1.3"}, "digest": "320177094c5cc6bfbf145074c965f11ad2933be987d0010f2b1c82cab17a5f9c"}, {"seq": 17, "ts": 1795938388.143952, "event": "continuation_claimed", "target": "slice-101:worker:1:continue", "detail": {"dispatch": "slice-101:worker:2"}, "digest": "a838fdbbda03f29b72b21d2005b37d697dc7731cb0346fe3ada1827f3a98b221"}, {"seq": 16, "ts": 1795938388.143952, "event": "launch_intent", "target": "slice-101:worker:2", "detail": {"role": "worker", "bot": "ID", "model": "Muse Spark 1.3", "previous": "Terra 6.1", "reason": "quota", "task": "slice-101:worker", "host": "fixture-host"}, "digest": "f750327ea21f9b0ac6d20d549c5e1b3ae9e25ea72d0d7d081d4755619ada265a"}, {"seq": 15, "ts": 1795938388.143952, "event": "fence_verified", "target": "slice-101:worker:1", "detail": {}, "digest": "2b7db8a6e23a4a0b8d264af58aa3a4586ac3485501caab0e92c080a326b9ac94"}, {"seq": 14, "ts": 1795938388.143952, "event": "continuation_held", "target": "slice-101:worker:1", "detail": {"reason": "quota", "checkpoint": "slice-101:worker:1:checkpoint:1"}, "digest": "88ebc3d1b82b7f05f03d5208c6be6b66f8f31f6147afd14a36595f9985f2541c"}, {"seq": 13, "ts": 1795938388.143952, "event": "launch_claimed", "target": "slice-101:leader:2", "detail": {"model": "Sol 6.2"}, "digest": "d47975fbf66c71f190433f081388bd02dac2ce8bac653d2bf5cdd2efa9dc04da"}, {"seq": 12, "ts": 1795938388.143952, "event": "continuation_claimed", "target": "slice-101:leader:1:continue", "detail": {"dispatch": "slice-101:leader:2"}, "digest": "de8d867a11691d69c08e25a1d8df50d767b45ebeb05e97f6c406ff482eb982d2"}, {"seq": 11, "ts": 1795938388.143952, "event": "launch_intent", "target": "slice-101:leader:2", "detail": {"role": "leader", "bot": "ISUS", "model": "Sol 6.2", "previous": "Astra 6.2", "reason": "quota", "task": "slice-101:leader", "host": "fixture-host"}, "digest": "d2b288caa2ee2694a01cad65d37e6caf2a101b457257c286a555842d66132db7"}, {"seq": 10, "ts": 1795938388.143952, "event": "fence_verified", "target": "slice-101:leader:1", "detail": {}, "digest": "1c0da6cfae12f6bfe5b1e5f98c7f715effbea3b58f9638f132cf52e25a180225"}, {"seq": 9, "ts": 1795938388.143952, "event": "continuation_held", "target": "slice-101:leader:1", "detail": {"reason": "quota", "checkpoint": "slice-101:leader:1:checkpoint:2"}, "digest": "276e54c80a8cdf53e1dcb8d348d18289b19e771790ad2a03254490014dc5db7c"}, {"seq": 8, "ts": 1795938388.143952, "event": "owner_wait_cleared", "target": "Approve checkout scope", "detail": {}, "digest": "1e885affa743efe2e228656621ee4bd7b47936f5b8932bb05d62d9e38818f015"}, {"seq": 7, "ts": 1795938388.143952, "event": "wait_started", "target": "Approve checkout scope", "detail": {"kind": "owner"}, "digest": "90c022f8619a4f32c60fec19ef9fe3b073e99165f75258dcabfab3353f8f544a"}, {"seq": 6, "ts": 1795938388.143952, "event": "launch_claimed", "target": "slice-101:worker:1", "detail": {"model": "Terra 6.1"}, "digest": "02e6ccccdce0567ac38d06e2e8cd4cbc278e86daf7e8d9af8f581e086678b7fe"}, {"seq": 5, "ts": 1795938388.143952, "event": "launch_intent", "target": "slice-101:worker:1", "detail": {"role": "worker", "bot": "ID", "model": "Terra 6.1", "reason": "initial", "task": "slice-101:worker", "host": "fixture-host"}, "digest": "f9764243fcc849330c6962c73261a0623a19756e3bda76adc15483d39d7b57db"}, {"seq": 4, "ts": 1795938388.143952, "event": "launch_claimed", "target": "slice-101:leader:1", "detail": {"model": "Astra 6.2"}, "digest": "b613a1d0f8a1771aa63114f8a3bbd825074fac38a83d50063f772bad41596035"}, {"seq": 3, "ts": 1795938388.143952, "event": "launch_intent", "target": "slice-101:leader:1", "detail": {"role": "leader", "bot": "ISUS", "model": "Astra 6.2", "reason": "initial", "task": "slice-101:leader", "host": "fixture-host"}, "digest": "13381b5cbdcff4d42c47ba83735e7eb7579f65067a56a9e46c5b6620de8a3a95"}, {"seq": 2, "ts": 1795938388.143952, "event": "slice_prepared", "target": "slice-101", "detail": {}, "digest": "0b66c85983f03522d1b03dc8cb853b2ef8fe7da75dea03ee88b6bc3b14b995bc"}, {"seq": 1, "ts": 1795938388.143952, "event": "goal_admitted", "target": "fixture-pos-101", "detail": {}, "digest": "0e8b5d37faa4a38939a4386849097e6a6d0760f0f6b938b7d597fb9b10a43e29"}], "pending_actions": [], "held_contexts": [{"id": "slice-101:worker:2:continue", "cause": "early", "checkpoint_id": "slice-101:worker:2:checkpoint:1", "context": "context:slice-101:worker:2", "task_id": "slice-101:worker", "phase": "IMPLEMENTATION"}], "poll": {"due": 1795938403.143952, "last_success": 1795938388.143952, "reason": null}}, "version": "0.10.0", "build": "cc0c32c258ea208f6d74b3aa4f9f0a0f7323fccfff95bae8a1c13c0370410b2f"}</script>
 <script>
 function createTaskViews(root, feedback, rehearsal) {
   "use strict";
@@ -1282,7 +1351,7 @@ function initializePanel(app, feedback) {
 
   feedback.classList.add("session-feedback");
   const pages = ["Overview", "Tasks", "Workflows", "Routing presets", "Providers & models", "Sessions", "History"];
-  const primaryTabs = ["Providers", "Presets", "Workers"];
+  const primaryTabs = ["Providers", "Presets", "Workflows", "Workers"];
   let page = "Providers", state, editor, busy = false, historyFilter = "", discovery = null;
   let sessionSearch = "", sessionFilter = "all", selectedSession = "";
   const bridge = window.orca?.plugin;
@@ -1418,8 +1487,8 @@ function initializePanel(app, feedback) {
       provider: providerFields, account: accountFields }[kind]();
     return form(previous ? "Edit " + title.toLowerCase() : "New " + title.toLowerCase(), [nameFields(value), details],
       () => execute("save", () => ({ kind, previous, value: { ...value, id: value.id ?? slug(value.label) } }),
-        previous ? "Saved a new revision. Existing sessions keep their pinned version." : "Configuration saved.", true),
-      previous ? "Save new revision" : "Save " + title.toLowerCase());
+        kind === "workflow" ? "Workflow saved." : "Configuration saved.", true),
+      previous && kind !== "workflow" ? "Save new revision" : "Save " + title.toLowerCase());
   }
 
   function routeFields() {
@@ -1559,22 +1628,21 @@ function initializePanel(app, feedback) {
       })));
     const roles = team ? ["leader", "worker"] : ["single"];
     value.workers = 1;
-    return [topology, team && small("Choose a routing preset for each role. Saving the workflow leaves execution offline."),
+    const routes = latest(state.config.routes);
+    return [topology, small("Each role follows its latest saved preset. Existing runs keep their starting revision."),
       roles.map(role => {
         const ref = value[role];
-        const key = ref && ref.route + ":" + ref.revision;
-        const picker = select([["", "Choose a revision"], ...options(versions(state.config.routes, key), refKey, version)],
-          key, selected => {
-            const { id, revision } = parseRef(selected);
-            value[role] = { route: id, revision };
+        const picker = select([["", "Choose a preset"], ...options(routes)],
+          ref?.route, selected => {
+            value[role] = { route: selected };
             const pos = picker.id;
             render(); document.getElementById(pos)?.focus();
           });
         picker.id = role + "-route";
         picker.required = true;
-        const route = ref && get(state.config.routes, { id: ref.route, revision: ref.revision });
-        return el("fieldset", "stack session-role", el("legend", "", roleLabel(role)),
-          field(roleLabel(role) + " routing preset", picker), route && chain(route));
+        const route = routes.find(candidate => candidate.id === ref?.route);
+        return el("fieldset", "stack session-role role-assignment", el("legend", "", roleLabel(role)),
+          field(roleLabel(role) + " routing preset", picker), route && between(small("Latest saved · v"+route.revision),small(route.candidates.filter(c=>c.enabled).length+" enabled")), route && chain(route));
       })];
   }
 
@@ -1628,12 +1696,7 @@ function initializePanel(app, feedback) {
   }
 
   function chain(route) {
-    return el("ol", "", route.candidates.filter(row => row.enabled).map(candidate => {
-      const deployment = get(state.config.deployments, { id: candidate.deployment, revision: candidate.revision });
-      const provider = deployment ? state.config.accounts.find(row => row.id === deployment.account)?.provider : null;
-      return el("li", "", [candidate.agent ?? provider ?? "agent", deployment?.model ?? deployment?.label ?? candidate.deployment,
-        candidate.effort, provider ?? "provider", candidate.surface ?? "Orca surface"].filter(Boolean).join(" · "));
-    }));
+    return chainChips(route.candidates.filter(candidate => candidate.enabled));
   }
   function routeChips(route) {
     return el("div", "chip-row", route.candidates.map((candidate, index) => {
@@ -1656,7 +1719,7 @@ function initializePanel(app, feedback) {
       const counts = routeAssignments(item);
       return counts.workflows > 0 || counts.sessions > 0;
     })();
-    return card(heading(version(item)), details, row(button("Edit", () => edit(kind, item), { label: "Edit " + item.label }),
+    return card(between(el("h3","",item.label),pill("v"+item.revision)), details, row(button("Edit", () => edit(kind, item), { label: "Edit " + item.label }),
       kind !== "deployment" && button("Duplicate", () => edit(kind, item, true), { label: "Duplicate " + item.label }),
       button("Archive", () => {
         editor = { kind: "archive", type: kind, value: item }; render();
@@ -1668,17 +1731,18 @@ function initializePanel(app, feedback) {
     const isRoute = kind === "route";
     const available = latest(isRoute ? state.config.routes : state.config.workflows);
     return [row(heading(page), button(isRoute ? "New preset" : "New workflow", () => edit(kind), { primary: true })),
+      !isRoute && small("Choose one preset for a single agent, or separate leader and worker presets. Saving updates configuration, not running ownership."),
       !isRoute && row(button("Set up leader + workers", openTeamSetup)),
       available.map(item => configCard(kind, item, isRoute ? [routeChips(item),
         small("Unknown quota · " + item.unknown + " · " +
           ({ stay: "Stay on fallback", manual: "Manual failback", safe: "Return when healthy and safe" })[item.recovery ?? "stay"]),
         small(routeAssignments(item).sessions + " assigned sessions · " + routeAssignments(item).workflows + " workflows"),
         small(item.instructions?.trim() ? "Dedicated instructions" : "No preset instructions")] : [
-        small(item.mode === "single" ? "Single agent" : "Leader + one worker"),
-        ["single", "leader", "worker"].filter(role => item[role]).map(role => {
+        el("div","workflow-mode",item.mode === "single" ? "Single agent" : "Leader + one worker"),
+        (item.mode === "single" ? ["single"] : ["leader", "worker"]).map(role => {
           const ref = item[role];
           const route = get(state.config.routes, { id: ref.route, revision: ref.revision });
-          return small(roleLabel(role) + " · " + (route ? version(route) : "Missing preset"));
+          return el("div","workflow-role-preview",between(el("strong","",roleLabel(role)),small(route ? version(route) : "Missing preset")),route && chain(route));
         })]))];
   }
 
@@ -1968,6 +2032,7 @@ function initializePanel(app, feedback) {
   let routeDetail = null, workerDetail = null, providerDetail = null;
   let supervisor = null, connection = "Connecting", lastRead = null, inventory = null;
   let supervisorFlight, discoveryFlight, checking = false, lookup = null, lookupSeq = 0, review = false;
+  let providerSearch = "", providerFilter = "all", presetSearch = "";
   let workerSearch = "", workerFilter = "all", reviewTask = "", reviewPin = "";
   const enrolled = () => supervisor?.tasks ?? [];
   const fresh = t => Number.isFinite(t) && Date.now() >= t && Date.now() - t <= 300_000;
@@ -1994,7 +2059,7 @@ function initializePanel(app, feedback) {
     if (!r.observedAt) return "Unknown";
     return ({ ready: "Available", limited: "Limited" })[r.status] ?? "Unknown";
   }
-  const tone = s => s === "Limited" || s === "Auth required" ? "warn" : s === "Available" ? "good" : "";
+  const tone = s => ["Limited", "Auth required", "Stale", "Unavailable"].includes(s) ? "warn" : s === "Available" ? "good" : "";
   async function raw(method, args = null, timeoutMs = 12000) {
     if (!bridge?.request) throw Error("Open the panel in Orca.");
     return bridge.request(method, args, { timeoutMs });
@@ -2031,14 +2096,15 @@ function initializePanel(app, feedback) {
   function updatePanel() {
     if (!mayPaint()) return;
     const focused = document.activeElement;
-    const expanded = new Set(Array.from(app.querySelectorAll("details[open] > summary")).map(s=>s.textContent));
+    const disclosureKey = summary => summary.closest("[data-route-id]")?.dataset.routeId + "/" + summary.textContent;
+    const expanded = new Set(Array.from(app.querySelectorAll("details[open] > summary"), disclosureKey));
     const cursor = focused?.type === "search" ? focused.selectionStart : null;
     const elements = () => Array.from(app.querySelectorAll("button,input,summary,select,h2"));
     const name = e => e.getAttribute("aria-label") || e.textContent;
     const match = app.contains(focused) && { tag:focused.tagName, name:name(focused), index:elements().indexOf(focused) };
     render();
     for (const summary of app.querySelectorAll("details > summary")) {
-      if (expanded.has(summary.textContent)) summary.parentElement.open = true;
+      if (expanded.has(disclosureKey(summary))) summary.parentElement.open = true;
     }
     if (match) {
       const candidates = elements();
@@ -2049,34 +2115,50 @@ function initializePanel(app, feedback) {
       }
     }
   }
+  function viewingPresets() {
+    return (page === "Presets" || page === "Workflows") && !busy && !editor && !routeDetail;
+  }
+  async function refreshPresets() {
+    if (!viewingPresets()) return;
+    const before = state;
+    try {
+      const snapshot = await request("read");
+      if (viewingPresets() && state === before && JSON.stringify(snapshot.config) !== JSON.stringify(before?.config)) {
+        state = snapshot;
+        render();
+      }
+    } catch { if (viewingPresets()) status("Could not refresh saved presets.", true); }
+  }
   async function refresh(manual = false) {
     if (!bridge?.request) { connection = "Supervisor disconnected"; render(); return; }
     const jobs = [loadSupervisor(), loadDiscovery(), raw("activity.read").then(r => { inventory = r; }).catch(() => { inventory = null; })];
     for (const j of jobs) j.then(updatePanel);
-    await Promise.all(jobs);
+    await Promise.all([...jobs, refreshPresets()]);
     if (manual && primaryTabs.includes(page) && !editor) render();
   }
   function connectionStrip() {
     const labels = { not_enrolled: "No workers enrolled", runtime_unverified: "Runtime profile unverified",
       starting: "Resident starting", unavailable: "Ledger read failed", observed: enrolled().length + " enrolled" };
-    return card(between(el("strong", "", supervisor ? "Supervisor connected" : connection),
-      button("Refresh", () => refresh(true))),
-      small(supervisor ? labels[supervisor.status] ?? "Unrecognized status" : "Build unverified"),
+    const ok = verifiedReport();
+    return el("section", "connection-line", between(row(el("span", "status-dot " + (ok ? "good" : "")),
+      el("strong", "", supervisor ? "Supervisor connected" : connection)),
+      button("Refresh", () => refresh(true))), small(supervisor ? (labels[supervisor.status] ?? "Unrecognized status") + (ok ? " · Fresh readback" : " · Unverified or stale") : "Build unverified"),
       disclosure("Connection details", grid(pair("Version", supervisor?.version ?? expected.version),
         pair("Build",supervisor?.build),pair("Last bridge read",when(lastRead)),
-        pair("Observation",supervisor && fresh(supervisor.observedAt) ? "Fresh" : "Pending or stale"))));
-
+        pair("Observation",ok ? "Fresh" : "Pending or stale"))));
   }
-  function meter(label, w, detailed) {
+  function meter(label, w, current) {
     const amount = w?.used_percent;
     const bar = el("div", "meter", el("i"));
     if (Number.isFinite(amount)) bar.firstChild.style.width = Math.min(100, Math.max(0, amount)) + "%";
-    if (amount >= 100) bar.classList.add("at-limit");
-    return el("div", "quota-window", between(small(label), el("strong", "", Number.isFinite(amount) ? amount + "%" : "—")),
-      bar, detailed && w && small(w.reset_at ? "Reset " + when(w.reset_at * 1000) : w.reset_label ?? "Reset unreported"));
+    if (!current || !Number.isFinite(amount)) bar.classList.add("historical");
+    else if (amount >= 100) bar.classList.add("at-limit");
+    return el("div", "quota-window", between(small(label + " used"), el("strong", "", Number.isFinite(amount) ? amount + "%" : "—")),
+      bar, small(w?.reset_at ? "Reset " + when(w.reset_at * 1000) : w?.reset_label ?? "Reset unreported"));
   }
   function providerCard(id, detailed = false) {
     const r = reading(id), h = health(r), accounts = accountsFor(id), label = upstream(id);
+    const agent = agentRows().find(a => a.id === id);
     const system = accounts.find(a => a.id === "system");
     const source = r?.source ?? "No authoritative reader";
     const identity = row(el("span", "provider-mark", label.charAt(0)), el("div", "", el("h3", "", label),
@@ -2089,9 +2171,11 @@ function initializePanel(app, feedback) {
       open.className = "provider-open"; open.append(header);
     }
     return card(open, Object.keys(stats).length ? el("div", "window-grid",
-      Object.entries(stats).map(([key,w]) => meter(({five_hour:"Five-hour",weekly:"Weekly"})[key] ?? key.replaceAll("_"," "),w,detailed))) :
+      Object.entries(stats).map(([key,w]) => meter(({five_hour:"Five-hour",weekly:"Weekly"})[key] ?? key.replaceAll("_"," "),w,["Available","Limited"].includes(h)))) :
       detailed && small(h === "Unsupported" ? "This ADE has no native quota reader." : "No matching usage observation"),
-      detailed ? [grid(pair("Authentication", r?.auth ?? system?.auth), pair("ADE", harness(id)),
+      Object.keys(stats).length > 0 && !["Available","Limited"].includes(h) && small("Historical / unverified quota — not a current availability claim."),
+      detailed ? [grid(pair("Authentication", r?.auth ?? system?.auth), pair("Installed agent", agent?.name ?? harness(id)),
+        pair("Launch surfaces", agent?.surfaces?.join(" / ") || null),
         pair("Quota scope",r?.group),pair("Evidence",source),pair("Observed",when(r?.observedAt))),
         system?.active === false && small("These windows cover the system CLI account."),
         el("h3", "", "Native accounts"), accounts.map(a => small(a.name + " · " + (a.active == null ? "selection unverified" : a.active ? "selected" : "inactive"))),
@@ -2102,12 +2186,13 @@ function initializePanel(app, feedback) {
   }
   function goAdvanced(target) {
     page = target; editor = null; status(""); renderFocus();
+    if (target === "Workflows") void refreshPresets();
     if (page === "Tasks") { taskViews ??= createTaskViews(taskContent, taskFeedback); taskViews.show(); }
   }
-  function advanced() {
-    const entries = [["Providers & models","Legacy registry"],["Workflows","Role workflows"],["History","Legacy journal"]];
+  function legacyData() {
+    const entries = [["Providers & models","Legacy registry"],["History","Legacy journal"]];
     if (state?.adapterKind === "fixture") entries.push(["Overview","Fixture lab"]);
-    return disclosure("Advanced configuration", row(entries.map(([target,label]) => button(label, () => goAdvanced(target)))),
+    return disclosure("Legacy data", row(entries.map(([target,label]) => button(label, () => goAdvanced(target)))),
       state && !state.legacy && button("Import legacy settings for review", () => execute("migrate", () => ({}), "Legacy settings retained.")),
       state?.legacy && disclosure("Imported legacy data",state.legacy.presets.map(p=>small(p.name + " · v" + p.revision)),
         state.legacy.reservation ? grid(pair("Recorded state",state.legacy.reservation.mode),
@@ -2117,16 +2202,27 @@ function initializePanel(app, feedback) {
   }
   function providersHome() {
     if (providerDetail) return [back("Providers", () => { providerDetail = null; }), heading("Provider details"),providerCard(providerDetail, true)];
-    const rank = id => ({Limited:0,Available:1,Unsupported:3})[health(reading(id))] ?? 2;
+    const rank = id => ({Limited:0,"Auth required":0,Stale:0,Unavailable:0,Available:1,Unknown:2,Unsupported:3})[health(reading(id))] ?? 2;
     const ids = agentRows().map(a => a.id).sort((a,b) => rank(a)-rank(b));
-    return [connectionStrip(), heading("Provider health"), ids.length > 0 && el("div","health-totals",["Available","Limited","Other"].map(label =>
-        el("div","health-total",el("strong",tone(label),String(ids.filter(id => {
-          const h = health(reading(id)); return label === "Other" ? !["Limited","Available"].includes(h) : h === label;
-        }).length)),small(label)))), ids.length ? ids.map(id => providerCard(id)) :
-      empty(discoveryFlight ? "Reading native providers…" : "Provider discovery unavailable", "Orca discovers installed ADEs and their native accounts."),
-      disclosure("Installed ADEs · " + agentRows().length, agentRows().map(a => small(a.name + " · " + a.surfaces.join(" / ")))),
+    const buckets = [["all","All"],["available","Available"],["attention","Needs attention"],["unsupported","No reader"]];
+    const fits = id => {const h=health(reading(id)); return providerFilter === "all" || (providerFilter === "available" && h === "Available") ||
+      (providerFilter === "attention" && !["Available","Unsupported"].includes(h)) || (providerFilter === "unsupported" && h === "Unsupported");};
+    const count = (id) => ({all:ids.length,available:ids.filter(x=>health(reading(x))==="Available").length,
+      attention:ids.filter(x=>!["Available","Unsupported"].includes(health(reading(x)))).length,unsupported:ids.filter(x=>health(reading(x))==="Unsupported").length})[id];
+    const list=el("div","stack catalog-list");
+    function paintList() {
+      const matching = ids.filter(id=>fits(id) && [id,upstream(id),harness(id),agentRows().find(a=>a.id===id)?.name].join(" ").toLowerCase().includes(providerSearch.toLowerCase().trim()));
+      const native=matching.filter(id=>health(reading(id))!=="Unsupported"), other=matching.filter(id=>health(reading(id))==="Unsupported");
+      list.replaceChildren(...(native.length ? [el("h3","group-label","Native quota / status"),...native.map(id=>providerCard(id))] : []),
+        ...(other.length ? [el("h3","group-label","Installed ADEs · no quota reader"),...other.map(id=>providerCard(id))] : []),
+        ...(!matching.length ? [empty(ids.length ? "No matching providers" : discoveryFlight ? "Reading native providers…" : "Provider discovery unavailable", "Orca discovers installed ADEs and their native accounts.")] : []));
+    }
+    const search=input("search",providerSearch);search.placeholder="Search provider or ADE";search.setAttribute("aria-label","Search providers");search.oninput=()=>{providerSearch=search.value;paintList();};
+    const filters=el("div","filter-chips",buckets.map(([id,label])=>{const b=button(label + " " + count(id),()=>{providerFilter=id;render();app.querySelector('[data-provider-filter="'+id+'"]')?.focus();});b.dataset.providerFilter=id;b.setAttribute("aria-pressed",String(providerFilter===id));return b;}));
+    paintList();
+    return [connectionStrip(), heading("Providers"), small("Native ADEs, observed quota and launch capabilities."), search,filters,list,
       scopedTasks().length > 0 && disclosure("Recent watched workers", scopedTasks().slice().sort((a,b)=>(b.history?.[0]?.at ?? 0)-(a.history?.[0]?.at ?? 0)).slice(0,5).map(t =>
-        button("Item " + t.item + " · " + t.task, () => { page = "Workers"; workerDetail = t.task; renderFocus(); }))), advanced()];
+        button("Item " + t.item + " · " + t.task, () => { page = "Workers"; workerDetail = t.task; renderFocus(); }))), legacyData()];
   }
   function back(label, action) { return button("‹ " + label, () => { action(); renderFocus(); }); }
   function renderFocus() { render(); app.querySelector("main h2")?.focus(); }
@@ -2138,10 +2234,15 @@ function initializePanel(app, feedback) {
     return {legacyLabel:d?.label, agent:c.agent ?? account?.provider ?? "", account:"system", model:d?.model ?? null, effort:c.effort ?? null, surface:c.surface ?? null};
   }
   const stageName = s => s.model ?? (s.legacyLabel ? s.legacyLabel + " · unmapped" : "Orca default model");
-  const chainChips = candidates => el("div", "chip-row", candidates.map((c,i) => {
-    const s = stageOf(c);
-    return [i > 0 && el("span", "chip-arrow", "→"), el("span","chip", harness(s.agent) + " · " + stageName(s))];
-  }));
+  function chainChips(candidates) {
+    let enabledRank=0;
+    return el("ol","dc-chain",candidates.map((c,i)=>{
+      const s=stageOf(c), rank=c.enabled ? ++enabledRank : null;
+      return el("li","dc-chain-stage"+(c.enabled?"":" is-off"),el("span","stage-index",rank??"–"),
+        el("div","stage-copy",el("strong","",stageName(s)),small([harness(s.agent),s.effort??"Default effort",s.surface??"Orca default"].join(" · "))),
+        el("span","chain-kind",!c.enabled?"Off":rank===1?"Primary":"Fallback"));
+    }));
+  }
   function readiness(c) {
     const s = stageOf(c), a = agentRows().find(row => row.id === s.agent), acct = accountsFor(s.agent).find(v => v.id === s.account);
     const r = s.account === "system" ? reading(s.agent) : null, model = r?.models?.find(m => m.id === s.model);
@@ -2172,6 +2273,11 @@ function initializePanel(app, feedback) {
     routeDetail = {value, previous:duplicate ? 0 : route?.revision ?? 0, node:null, check:false};
     renderFocus();
   }
+  function activeRoleRefs(routeId) {
+    if (!routeId) return [];
+    return latest(state.config.workflows).flatMap(w=>(w.mode==="single"?["single"]:["leader","worker"])
+      .filter(role=>w[role]?.route===routeId).map(role=>({label:w.label,role,revision:w.revision})));
+  }
   function presHome() {
     if (routeDetail) return routeEdit();
     if (editor?.kind === "archive") return region();
@@ -2181,17 +2287,35 @@ function initializePanel(app, feedback) {
       const a = state.config.accounts.find(a => a.id === d?.account);
       return state.config.providers.find(p => p.id === a?.provider)?.adapter !== "fixture";
     }));
-    return [between(heading("Routing presets"), button("New preset", () => openRoute(), {primary:true})),
-      !supervisor && small("A compatible supervisor bridge is required to save native revisions."),
-      routes.map(r => {
-        const pins = scopedTasks().filter(t => t.preset === r.id && t.preset_revision === r.revision).length;
+    const list=el("div","stack preset-list");
+    function paintList(){
+      const q=presetSearch.toLowerCase().trim();
+      const matched=routes.filter(r=>[r.label,...r.candidates.map(c=>{const s=stageOf(c);return [s.agent,stageName(s),s.effort].join(" ");})].join(" ").toLowerCase().includes(q));
+      list.replaceChildren(...matched.map(r => {
+        const pins = scopedTasks().filter(t => t.preset === r.id).length;
         const draft = r.candidates.some(c => c.enabled && readiness(c).issue);
-        return card(between(el("h3","",r.label),pill("v" + r.revision)), chainChips(r.candidates),
-          small([draft ? "Configuration only" : "Native stages configured",r.instructions?.trim() ? "Dedicated instructions" : "No instructions",
-            verifiedReport() ? pins + " enrolled" : "Enrollment unknown"].join(" · ")),
-          row(button("Edit", () => openRoute(r), {label:"Edit " + r.label}),button("Duplicate", () => openRoute(r,true),{label:"Duplicate " + r.label}),
-            button("Archive", () => { editor = {kind:"archive",type:"route",value:r}; renderFocus(); },{label:"Archive " + r.label})));
-      }), !routes.length && empty("No routing presets", "Create a preset to choose a primary and ordered fallback stages.")];
+        const refs = activeRoleRefs(r.id);
+        const enabled = r.candidates.filter(c=>c.enabled).length;
+        const edit=button("Edit",()=>openRoute(r),{label:"Edit " + r.label});
+        const assignment = routeAssignments(r);
+        const preset = card(between(el("h3","",r.label),row(pill("v" + r.revision),edit)),
+          small(enabled + " enabled · " + (r.candidates.length-enabled) + " off · " + (draft ? "Configuration only / mixed" : "Native stages configured")),
+          chainChips(r.candidates),
+          el("div","preset-meta",small(refs.length + " linked role"+(refs.length===1?"":"s") + " · " + (verifiedReport()?pins+" enrolled worker pin(s)":"Worker pins unverified")),
+            disclosure("Details & actions",refs.length?refs.map(ref=>small(ref.label+" · "+roleLabel(ref.role)+" · v"+ref.revision)):small("No linked roles"),
+              small(r.instructions?.trim()?"Dedicated instructions saved":"No dedicated instructions"),
+              row(button("Duplicate", () => openRoute(r,true),{label:"Duplicate " + r.label}),
+              button("Archive", () => { editor = {kind:"archive",type:"route",value:r}; renderFocus(); },{label:"Archive " + r.label,disabled:assignment.workflows>0 || assignment.sessions>0})))));
+        preset.dataset.routeId = r.id;
+        return preset;
+      }),...(!matched.length?[empty(routes.length?"No matching presets":"No routing presets",routes.length?"Try another model or preset name.":"Create a preset to choose a primary and ordered fallback stages.")]:[]));
+    }
+    const search=input("search",presetSearch);search.placeholder="Search preset or model";search.setAttribute("aria-label","Search presets");search.oninput=()=>{presetSearch=search.value;paintList();};
+    paintList();
+    return [between(heading("Routing presets"), button("New preset", () => openRoute(), {primary:true})),
+      small("Reusable native launch chains. Assign them to roles in Workflows."),
+      el("div","routing-shortcut",row(small("Assign a saved chain to a role."),button("Role workflows", () => goAdvanced("Workflows")))),
+      !supervisor && small("A compatible supervisor bridge is required to save native revisions."),search,list];
   }
   function textArea(value, onInput, max) {
     const node = el("textarea"); node.value = value ?? ""; node.maxLength = max;
@@ -2215,7 +2339,6 @@ function initializePanel(app, feedback) {
       value.candidates.splice(next,0,c);
       routeDetail.node=next; renderFocus();
     }
-    const enabled = input("checkbox");enabled.checked=c.enabled;enabled.onchange=()=>{c.enabled=enabled.checked;};
     return [back("Priority chain", () => { routeDetail.node = null; }),heading(index ? "Fallback " + index : "Primary stage"),
       card(picker("Agent development environment","agent",options(agentRows(),a=>a.id,a=>a.name),s.agent,id =>
         set({agent:id,account:accountsFor(id).find(a=>a.active)?.id ?? "system",model:null,effort:null,surface:null})),
@@ -2229,7 +2352,7 @@ function initializePanel(app, feedback) {
           v=>set({effort:v || null}), !model?.efforts.length),
         small("Orca controls authentication, Fast mode and permissions. Bot workers inherit the native surface."),
         a?.surfaceSupport === "checked_at_launch" && s.surface === "chat" && small("Orca verifies Chat support at launch."),
-        disclosure("Advanced stage options",field("Stage instructions",textArea(c.notes,v=>{c.notes=v;},500)),field("Stage enabled",enabled)),
+        disclosure("Advanced stage options",field("Stage instructions",textArea(c.notes,v=>{c.notes=v;},500))),
         row(button("Move up",()=>reposition(index-1),{disabled:index===0,label:"Move stage " + (index+1) + " up"}),
           button("Move down",()=>reposition(index+1),{disabled:index===value.candidates.length-1,label:"Move stage " + (index+1) + " down"}),
           button("Remove",()=>{value.candidates.splice(index,1);routeDetail.node=null;renderFocus();},
@@ -2239,38 +2362,61 @@ function initializePanel(app, feedback) {
   function routeEdit() {
     const {value,previous,node} = routeDetail;
     if (node !== null) return stagePicker(value,node);
-    const groups = value.candidates.filter(c => c.enabled).map(c=>readiness(c).group).filter(Boolean);
-    const identities = value.candidates.filter(c=>c.enabled).map(c=>{
+    const enabled = value.candidates.filter(c => c.enabled);
+    const groups = enabled.map(c=>readiness(c).group).filter(Boolean);
+    const identities = enabled.map(c=>{
       const s=stageOf(c);return JSON.stringify([s.agent,s.model,s.effort]);
     });
     const title = previous ? "Edit preset" : "New preset";
+    const refs=activeRoleRefs(value.id);
+    const pinned = scopedTasks().filter(t=>t.preset===value.id).length;
+    let effectiveRank=0;
+    function moveStage(index,next){const c=value.candidates.splice(index,1)[0];value.candidates.splice(next,0,c);render();app.querySelector('#stage-toggle-'+next)?.focus();}
     const save = async () => {
       if (busy) return;
-      busy = true;
+      busy = true; status("Saving preset…");
       try {
         await request("save",{kind:"route",previous,value:{...value,id:value.id ?? slug(value.label)}});
-        state = await request("read"); routeDetail=null; renderFocus(); status("Preset revision saved. Existing pins are preserved.");
+        state = await request("read"); routeDetail=null; renderFocus(); status("Preset saved. Linked workflows are up to date.");
       } catch(e) {status(e.message,true);} finally {busy=false;}
     };
-    return [back("Presets",()=>{routeDetail=null;}),heading(title),card(nameFields(value)),
-      between(el("h3","","Priority chain"),small("First eligible stage")),
-      value.candidates.map((c,i) => {
+    return [back("Presets",()=>{routeDetail=null;}),between(heading(title),pill(previous?"v"+previous+" → v"+(previous+1):"Draft")),card(nameFields(value)),
+      between(el("h3","","Priority chain"),value.candidates.length > 1 && button("Use primary only",()=>{
+        value.candidates.forEach((c,i)=>{c.enabled=i===0;});
+        render(); document.getElementById("stage-toggle-0")?.focus();
+      },{disabled:enabled.length===1 && value.candidates[0].enabled})),
+      el("div","priority-editor",value.candidates.map((c,i) => {
+        const rank=c.enabled?++effectiveRank:null;
         const s=stageOf(c), edit=button("Edit",()=>{routeDetail.node=i;renderFocus();},{label:"Edit stage " + (i+1)});edit.classList.add("stage-edit");
-        return card(between(el("strong","",i ? "Fallback " + i : "Primary"),edit),el("div","stage-model",stageName(s)),
-          small(harness(s.agent) + " · " + (s.effort ?? "Default effort") + " · " + (s.surface ?? "Default surface") + (!c.enabled ? " · Disabled" : "")),
-          small(readiness(c).eligibility));
-      }),button("Add fallback",()=>{value.candidates.push(blankStage());routeDetail.node=value.candidates.length-1;renderFocus();}),
+        const label=i ? "Fallback " + i : "Primary";
+        const toggle=button(c.enabled ? "On" : "Off",()=>{
+          c.enabled=!c.enabled;
+          render(); document.getElementById(toggle.id)?.focus();
+        },{label:label + " stage enabled"});
+        toggle.id="stage-toggle-" + i;
+        toggle.className="stage-toggle";
+        toggle.setAttribute("role","switch");
+        toggle.setAttribute("aria-checked",String(c.enabled));
+        const r=readiness(c);
+        return el("section","card stage-card"+(c.enabled?"":" is-off"),between(row(el("span","stage-index",rank??"–"),el("strong","",label)),row(toggle,edit)),el("div","stage-model",stageName(s)),
+          small(harness(s.agent) + " · " + (s.effort ?? "Default effort") + " · " + (s.surface ?? "Default surface")),
+          between(small(c.enabled?(rank===1&&i>0?"First enabled · ":"")+(r.issue??r.health+" · "+r.eligibility):"Disabled · kept for reuse"),row(
+            button("↑",()=>moveStage(i,i-1),{label:"Move chain stage "+(i+1)+" up",disabled:i===0}),
+            button("↓",()=>moveStage(i,i+1),{label:"Move chain stage "+(i+1)+" down",disabled:i===value.candidates.length-1}))));
+      })),button("Add fallback",()=>{value.candidates.push(blankStage());routeDetail.node=value.candidates.length-1;renderFocus();}),
       new Set(groups).size < groups.length && small("Stages share a quota group. Exhaustion can affect both."),
       card(field("Dedicated instructions",textArea(value.instructions,v=>{value.instructions=v;},2000))),
       disclosure("Routing policy",small("Sequential priority · hold on unverified native ownership. Bot failback is unsupported."),
-        field("Saved failback preference",select([["stay","Stay on fallback"],["manual","Manual"],["safe","At a safe boundary"]],value.recovery ?? "stay",v=>{value.recovery=v;})),
+        field("Saved failback preference (not executed by Bot)",select([["stay","Stay on fallback"],["manual","Manual"],["safe","At a safe boundary"]],value.recovery ?? "stay",v=>{value.recovery=v;})),
         small("Legacy unknown-quota preference · " + value.unknown + " · Retry limit " + value.retryLimit)),
-      routeDetail.check && card(heading("Readiness check"),value.candidates.map((c,i)=>{
+      routeDetail.check && el("section","card readiness-results",heading("Readiness check"),value.candidates.map((c,i)=>{
         const ev=readiness(c); return el("div","catalog-row",el("strong","","Stage " + (i+1) + " · " + ev.health),
           small([ev.issue ?? ev.eligibility,ev.group ?? "Scope unverified",ev.source,when(ev.time)].filter(Boolean).join(" · ")));
       }),new Set(identities).size < identities.length && small("Repeated agent, model and effort combinations require distinct profiles before Bot enrollment."),
         small("Enrollment requires the owning Bot's coordinator and a verified checkpoint.")),
-      row(button("Check readiness",()=>{routeDetail.check=true;render();}),button("Save revision",save,{primary:true,disabled:!value.candidates.length || !supervisor}))];
+      el("section","save-dock",!enabled.length && el("p","callout","Turn on at least one stage to save this preset."),small("Save updates " + refs.length + " linked role(s). Existing runs keep their pinned revisions."),
+        small(verifiedReport()?pinned+" enrolled worker pin(s) observed.":"Enrolled worker pins unverified."),
+        row(button("Check readiness",()=>{routeDetail.check=true;render();const result=app.querySelector(".readiness-results");if(result){result.tabIndex=-1;result.focus({preventScroll:true});result.scrollIntoView({block:"center"});}}),button("Save preset",save,{primary:true,disabled:!enabled.length || !supervisor})))];
   }
   function nextEligible(t) {
     return t.next_eligible ?? (t.reason === "no_eligible_profile" ? "None eligible" : "Unverified");
@@ -2379,7 +2525,7 @@ function initializePanel(app, feedback) {
           pair("Terminal ownership",selected.ownsTerminal ? "Native resource owned" : "Unverified"),
           pair("Checkpoint note",selected.checkpoint ?? "No checkpoint digest reported"),
           pair("Effective native launch",launch ? [launch.agent,launch.model,launch.effort].filter(Boolean).join(" / ") : null))),
-      card(field("Pinned preset",select([["","Choose a revision"],...options(routes,refKey,version)],reviewPin,v=>{reviewPin=v;render();})),
+      card(field("Preset",select([["","Choose a preset"],...options(routes,refKey)],reviewPin,v=>{reviewPin=v;render();})),
         selectedRoute && selected && small(matches ? "Primary matches the native agent, model and effort." : "Primary does not match a verified native launch."),
         selectedRoute && selectedRoute.candidates.map((c,i)=>small("Stage " + (i+1) + " · " + (readiness(c).issue ?? readiness(c).health))),
         small("Exact task spec, checkpoint file and sole owner require supervisor verification."),
@@ -2408,6 +2554,7 @@ function initializePanel(app, feedback) {
     }
     const list=el("div","stack",matches());list.id="watched-list";
     return [between(heading("Watched workers"),button("Review enrollment",beginReview)),
+      small("Runtime readback · " + (verifiedReport()?"Fresh ledger observation":"Unverified or stale") + ". Only enrolled local Bot items are supervised."),
       el("div","worker-filters",field("Search workers",search),field("Show",select([["all","All states"],["pending","Pending effect"],["held","With reason"]],
         workerFilter,v=>{workerFilter=v;render();}))),list,heading("Execution events"),
       !verifiedReport() ? small("The supervisor ledger is unavailable.") : supervisor.events?.length ?
@@ -2423,16 +2570,20 @@ function initializePanel(app, feedback) {
     const primary=primaryTabs.includes(page);
     const tabs=el("nav","dc-tabs",primaryTabs.map(name=>{
       const tab=button(name,()=>{page=name;editor=null;routeDetail=null;providerDetail=null;workerDetail=null;review=false;
-        lookupSeq++;checking=false;status("");renderFocus();});
-      if(page===name)tab.setAttribute("aria-current","page");return tab;
+        lookupSeq++;checking=false;status("");renderFocus();if(name==="Presets" || name==="Workflows")void refreshPresets();});
+      const parent = primary ? page : "Providers";
+      if(parent===name)tab.setAttribute("aria-current","page");return tab;
     }));tabs.setAttribute("aria-label","Main navigation");
     let body;
     if (page==="Providers") body=providersHome();
     else if(page==="Presets") body=presHome();
     else if(page==="Workers") body=workersHome();
+    else if(page==="Workflows" && state?.adapterKind!=="fixture") {
+      body=[back("Presets",()=>{page="Presets";editor=null;}),region()];
+    }
     else {
-      const legacy=state?.adapterKind==="fixture" ? pages : ["Providers & models","Workflows","Routing presets","History"];
-      body=[back("Advanced configuration",()=>{page="Providers";editor=null;}),field("Section",select(legacy.map(p=>[p,p]),page,goAdvanced)),region()];
+      const legacy=state?.adapterKind==="fixture" ? pages : ["Providers & models","Routing presets","History"];
+      body=[back("Providers",()=>{page="Providers";editor=null;}),field("Section",select(legacy.map(p=>[p,p]),page,goAdvanced)),region()];
     }
     const main=el("main","session-content" + (primary ? " gateway-content" : ""),body);
     const title=main.querySelector("h2");if(title)title.tabIndex=-1;

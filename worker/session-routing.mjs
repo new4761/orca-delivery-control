@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { archive, configure, defaults, find, id, resolve, revision } from "./registry.mjs";
+import { archive, configure, defaults, find, id, resolve, revision, syncWorkflowPresets } from "./registry.mjs";
 import { selectCandidate } from "./route-selection.mjs";
 
 const stateKey = "delivery-control-session-routing-v1";
@@ -68,7 +68,7 @@ export function createSessionRouting({ storage, configurationOnly = false, adapt
           slot.phase === "active" && time - slot.ownedAt >= contextAge ? "four-hour checkpoint" : null;
         return reason ? [{ session: session.id, role: slot.role, reason }] : [];
       }));
-    return { output: { ...state, nativeBlocker: configurationOnly ? "Execution belongs to the enrolled Bot supervisor." : nativeBlocker, adapterKind, watchdog: { mode: "read-only", checkedAt: time, due } } };
+    return { write: syncWorkflowPresets(state.config), output: { ...state, nativeBlocker: configurationOnly ? "Execution belongs to the enrolled Bot supervisor." : nativeBlocker, adapterKind, watchdog: { mode: "read-only", checkedAt: time, due } } };
   });
   const change = action => input => transaction(async state => ({ write: true, output: await action(state, input ?? {}) }));
   const audit = (state, session, slot, type, details = {}) => {
@@ -86,6 +86,7 @@ export function createSessionRouting({ storage, configurationOnly = false, adapt
   const save = change((state, input) => {
     const config = structuredClone(state.config);
     configure(config, input);
+    syncWorkflowPresets(config);
     state.config = config;
   });
   const remove = change((state, input) => { archive(state.config, input); });

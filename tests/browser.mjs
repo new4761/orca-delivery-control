@@ -108,7 +108,7 @@ try {
   }).click();
   const section = async name => {
     if (!await livePanel.getByLabel("Section",{exact:true}).count()) {
-      await livePanel.getByText("Advanced configuration",{exact:true}).click();
+      await livePanel.getByText("Legacy data",{exact:true}).click();
       await livePanel.getByRole("button",{name:"Fixture lab"}).click();
     }
     await livePanel.getByLabel("Section", {exact:true}).selectOption(name);

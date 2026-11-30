@@ -2,7 +2,7 @@
 
 feedback.classList.add("session-feedback");
 const pages = ["Overview", "Tasks", "Workflows", "Routing presets", "Providers & models", "Sessions", "History"];
-const primaryTabs = ["Providers", "Presets", "Workers"];
+const primaryTabs = ["Providers", "Presets", "Workflows", "Workers"];
 let page = "Providers", state, editor, busy = false, historyFilter = "", discovery = null;
 let sessionSearch = "", sessionFilter = "all", selectedSession = "";
 const bridge = window.orca?.plugin;
@@ -138,8 +138,8 @@ function versionEditor() {
     provider: providerFields, account: accountFields }[kind]();
   return form(previous ? "Edit " + title.toLowerCase() : "New " + title.toLowerCase(), [nameFields(value), details],
     () => execute("save", () => ({ kind, previous, value: { ...value, id: value.id ?? slug(value.label) } }),
-      previous ? "Saved a new revision. Existing sessions keep their pinned version." : "Configuration saved.", true),
-    previous ? "Save new revision" : "Save " + title.toLowerCase());
+      kind === "workflow" ? "Workflow saved." : "Configuration saved.", true),
+    previous && kind !== "workflow" ? "Save new revision" : "Save " + title.toLowerCase());
 }
 
 function routeFields() {
@@ -279,22 +279,21 @@ function workflowFields() {
     })));
   const roles = team ? ["leader", "worker"] : ["single"];
   value.workers = 1;
-  return [topology, team && small("Choose a routing preset for each role. Saving the workflow leaves execution offline."),
+  const routes = latest(state.config.routes);
+  return [topology, small("Each role follows its latest saved preset. Existing runs keep their starting revision."),
     roles.map(role => {
       const ref = value[role];
-      const key = ref && ref.route + ":" + ref.revision;
-      const picker = select([["", "Choose a revision"], ...options(versions(state.config.routes, key), refKey, version)],
-        key, selected => {
-          const { id, revision } = parseRef(selected);
-          value[role] = { route: id, revision };
+      const picker = select([["", "Choose a preset"], ...options(routes)],
+        ref?.route, selected => {
+          value[role] = { route: selected };
           const pos = picker.id;
           render(); document.getElementById(pos)?.focus();
         });
       picker.id = role + "-route";
       picker.required = true;
-      const route = ref && get(state.config.routes, { id: ref.route, revision: ref.revision });
-      return el("fieldset", "stack session-role", el("legend", "", roleLabel(role)),
-        field(roleLabel(role) + " routing preset", picker), route && chain(route));
+      const route = routes.find(candidate => candidate.id === ref?.route);
+      return el("fieldset", "stack session-role role-assignment", el("legend", "", roleLabel(role)),
+        field(roleLabel(role) + " routing preset", picker), route && between(small("Latest saved · v"+route.revision),small(route.candidates.filter(c=>c.enabled).length+" enabled")), route && chain(route));
     })];
 }
 
@@ -348,12 +347,7 @@ function deploymentFields() {
 }
 
 function chain(route) {
-  return el("ol", "", route.candidates.filter(row => row.enabled).map(candidate => {
-    const deployment = get(state.config.deployments, { id: candidate.deployment, revision: candidate.revision });
-    const provider = deployment ? state.config.accounts.find(row => row.id === deployment.account)?.provider : null;
-    return el("li", "", [candidate.agent ?? provider ?? "agent", deployment?.model ?? deployment?.label ?? candidate.deployment,
-      candidate.effort, provider ?? "provider", candidate.surface ?? "Orca surface"].filter(Boolean).join(" · "));
-  }));
+  return chainChips(route.candidates.filter(candidate => candidate.enabled));
 }
 function routeChips(route) {
   return el("div", "chip-row", route.candidates.map((candidate, index) => {
@@ -376,7 +370,7 @@ function configCard(kind, item, details) {
     const counts = routeAssignments(item);
     return counts.workflows > 0 || counts.sessions > 0;
   })();
-  return card(heading(version(item)), details, row(button("Edit", () => edit(kind, item), { label: "Edit " + item.label }),
+  return card(between(el("h3","",item.label),pill("v"+item.revision)), details, row(button("Edit", () => edit(kind, item), { label: "Edit " + item.label }),
     kind !== "deployment" && button("Duplicate", () => edit(kind, item, true), { label: "Duplicate " + item.label }),
     button("Archive", () => {
       editor = { kind: "archive", type: kind, value: item }; render();
@@ -388,17 +382,18 @@ function versionsPage(kind) {
   const isRoute = kind === "route";
   const available = latest(isRoute ? state.config.routes : state.config.workflows);
   return [row(heading(page), button(isRoute ? "New preset" : "New workflow", () => edit(kind), { primary: true })),
+    !isRoute && small("Choose one preset for a single agent, or separate leader and worker presets. Saving updates configuration, not running ownership."),
     !isRoute && row(button("Set up leader + workers", openTeamSetup)),
     available.map(item => configCard(kind, item, isRoute ? [routeChips(item),
       small("Unknown quota · " + item.unknown + " · " +
         ({ stay: "Stay on fallback", manual: "Manual failback", safe: "Return when healthy and safe" })[item.recovery ?? "stay"]),
       small(routeAssignments(item).sessions + " assigned sessions · " + routeAssignments(item).workflows + " workflows"),
       small(item.instructions?.trim() ? "Dedicated instructions" : "No preset instructions")] : [
-      small(item.mode === "single" ? "Single agent" : "Leader + one worker"),
-      ["single", "leader", "worker"].filter(role => item[role]).map(role => {
+      el("div","workflow-mode",item.mode === "single" ? "Single agent" : "Leader + one worker"),
+      (item.mode === "single" ? ["single"] : ["leader", "worker"]).map(role => {
         const ref = item[role];
         const route = get(state.config.routes, { id: ref.route, revision: ref.revision });
-        return small(roleLabel(role) + " · " + (route ? version(route) : "Missing preset"));
+        return el("div","workflow-role-preview",between(el("strong","",roleLabel(role)),small(route ? version(route) : "Missing preset")),route && chain(route));
       })]))];
 }
 
