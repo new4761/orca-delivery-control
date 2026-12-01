@@ -1,7 +1,9 @@
-"""A single isolated Muse turn using its installed MSP protocol."""
+"""Native Muse CLI allowance and isolated MSP turns."""
 
+import json
 from pathlib import Path
 import secrets
+import subprocess
 import time
 from uuid import UUID
 
@@ -19,15 +21,25 @@ def command_id():
     return str(UUID(bytes=bytes(raw)))
 
 
-def run_turn(cwd, prompt, model, env, valid_text, *, provider="meta"):
+def launcher_env(env):
     env = dict(env, MUSE_NO_AUTO_UPDATE="1")
     env.pop("MUSE_LAUNCHER_INSTALL", None)
+    return env
+
+
+def read_allowance(cwd, env):
+    result = subprocess.run(["muse", "usage", "--json"], cwd=cwd, env=launcher_env(env),
+                            stdin=subprocess.DEVNULL, capture_output=True, timeout=12, check=True)
+    return json.loads(result.stdout)
+
+
+def run_turn(cwd, prompt, model, env, valid_text, *, provider="meta"):
     command = ["muse", "serve", "--provider", provider, "--preset", "empty", "--no-session-log",
                "--disable-write", "--disable-shell", "--disable-request-user-input",
                "--sandbox-network", "restricted", "-c", "run.reminder_roster=[]",
                "-c", "context.foreign_personal_rules=false", "-c", "context.foreign_personal_skills=false",
                "-c", 'tools.web_search.mode="off"', "-c", "tools.web_fetch.enabled=false"]
-    with connect(command, cwd, env, 90, jsonrpc=True) as rpc:
+    with connect(command, cwd, launcher_env(env), 90, jsonrpc=True) as rpc:
         rpc.call("initialize", {"clientInfo": {"name": "delivery_control", "version": __version__}})
         rpc.notify("initialized")
         session = rpc.call("session/start", {"commandId": command_id(), "modelId": model,

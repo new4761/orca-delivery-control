@@ -3,6 +3,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { createRouting } from "./routing.mjs";
+import { createSessionRouting } from "./session-routing.mjs";
+import { createLauncher, nativeAdapter } from "./launcher.mjs";
 
 const run = promisify(execFile);
 const providers = ["codex", "claude", "muse"];
@@ -97,6 +99,25 @@ let poll;
 export default function activate(orca) {
   orca.panels.handle("quota.read", (_input, { signal }) => readLocalQuota(signal));
   orca.panels.handle("activity.read", (_input, { signal }) => readLocalActivity(signal));
+  const runNative = args => readOrca(args, undefined, 180_000);
+  const sessionRouting = createSessionRouting({ storage: orca.storage, adapter: nativeAdapter({ run: runNative }) });
+  const launcher = createLauncher({ run: runNative });
+  let discoveryCache = { at: 0, value: null };
+  orca.panels.handle("sessions.discovery", async () => {
+    if (Date.now() - discoveryCache.at < 30_000 && discoveryCache.value) return { result: discoveryCache.value };
+    const value = { agents: await launcher.discoverAgents(), accounts: await launcher.discoverAccounts() };
+    discoveryCache = { at: Date.now(), value };
+    return { result: value };
+  });
+  for (const [name, handler] of Object.entries(sessionRouting)) {
+    orca.panels.handle("sessions." + name, async input => {
+      try {
+        return { result: (await handler(input)) ?? null };
+      } catch (error) {
+        return { error: error instanceof Error ? error.message : "The routing action could not be verified." };
+      }
+    });
+  }
   const route = createRouting({ storage: orca.storage, command: readOrca, quota: readLocalQuota });
   const updateBadge = async state => {
     if (!state) return;
@@ -104,11 +125,11 @@ export default function activate(orca) {
       text: state.mode === "armed" ? "Failover armed" : "Delivery failover",
       visible: ["armed", "launching", "unknown"].includes(state.mode) }).catch(() => {});
   };
-  for (const [name, handler] of Object.entries({ state: route.state, runs: route.runs,
+  for (const [name, handler] of Object.entries({ settings: route.settings, configure: route.configure, state: route.state, runs: route.runs,
     tasks: route.tasks, arm: route.arm, pause: route.pause, start: route.start })) {
     orca.panels.handle("route." + name, async (input, { signal }) => {
       const result = await handler(input, signal);
-      if (result.mode) await updateBadge(result);
+      if (result?.mode) await updateBadge(result);
       return result;
     });
   }

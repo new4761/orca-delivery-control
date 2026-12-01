@@ -2,26 +2,44 @@
   "manifestVersion": 2,
   "id": "delivery-control",
   "name": "Delivery Control",
-  "version": "0.4.0",
-  "description": "See local provider quota and start a single Muse worker for an Orca task, manually or when Claude and Codex reach their limits.",
-  "engines": { "orca": ">=1.4.281" },
+  "version": "0.10.3",
+  "description": "Configure versioned routing and role assignments for Delivery Control.",
+  "engines": {
+    "orca": ">=1.4.281"
+  },
   "execution": "trusted-worker",
   "main": "worker/quota.mjs",
   "pluginApi": 1,
   "contributes": {
-    "panels": [{
-      "id": "delivery-control",
-      "title": "Delivery Control",
-      "icon": "puzzle",
-      "entry": "panel/index.html",
-      "ui": "html"
-    }],
-    "statusBarItems": [{
-      "id": "delivery-failover",
-      "text": "Delivery failover",
-      "icon": "activity",
-      "tooltip": "Local single-worker failover"
-    }]
+    "events": [
+      {
+        "on": "agent.status.changed"
+      }
+    ],
+    "panels": [
+      {
+        "id": "delivery-control",
+        "title": "Delivery Control",
+        "icon": "puzzle",
+        "entry": "panel/index.html",
+        "ui": "html"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "delivery-supervisor",
+        "text": "Delivery supervisor",
+        "icon": "activity",
+        "tooltip": "Enrolled Bot worker supervision"
+      }
+    ]
   },
-  "capabilities": [{ "kind": "storage:own" }]
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "agent:read"
+    }
+  ]
 }

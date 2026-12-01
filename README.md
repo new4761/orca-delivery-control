@@ -2,7 +2,7 @@
 
 Orca sidebar for local worker activity, provider quota, and single-worker failover. A separate Python controller supports checkpoint and workflow rehearsals using a local SQLite ledger.
 
-Version 0.4.0 opens **This Mac** by default. Overview and History show recent local Orca dispatches. Providers shows quota from Orca's account tracker. Failover starts one real Muse worker for a task you select. **Preview** contains the sample and controller snapshot import.
+**Overview** opens to the leader and worker setup. Under **Tasks**, use **Worker rules** to set a quota trigger and order enabled worker models before dispatch. **Provider usage** shows Orca account quota and **Task history** shows recent worker dispatches.
 
 ## Install the sidebar
 
@@ -12,20 +12,71 @@ Use Orca 1.4.281 or later. Install the sidebar with:
 orca plugin install new4761/orca-delivery-control@master --json
 ```
 
-For an existing local checkout, run `orca plugin install "$PWD"` from the repository root. Orca displays the requested access and provides the approval command. The trusted worker calls the local Orca CLI to read quota and tasks and to start the selected Muse worker. The plugin stores its failover setting and attempt records on the Mac where you enable it.
+For an existing local checkout, run `orca plugin install "$PWD"` from the repository root. Orca displays the requested access and provides the approval command. The trusted worker calls the local Orca CLI to read quota and tasks and to start the selected worker. The plugin stores its failover setting and attempt records on the Mac where you enable it.
 
 ## Start one worker when leaders are out of quota
 
-1. On the Mac that will run Muse, open **Delivery Control → This Mac → Failover**.
-2. Choose the Orca run, a ready unassigned task, and the absolute path of a registered local worktree. Put the task instructions and any checkpoint in the Orca task itself.
-3. Select **Start Muse now** to run Muse Spark 1.3 at High immediately, or **Enable automatic failover** to wait until Orca confirms that both Claude and Codex are out of quota.
-4. Use **Refresh status** for the launch receipt and **History** for worker activity. **Pause failover** stops future automatic attempts for an armed task.
+1. Open **Delivery Control → Tasks → Worker rules**. Edit the default preset or use **New preset** to name a copy. Select the trigger, enable your worker providers, choose their models and set their priority. **Save rules** makes the preset active for future tasks. Saving alone starts no work.
+2. Under **Tasks**, open **Dispatch**, select a run and a ready unassigned task, and enter its registered worktree path. Put task instructions and any checkpoint in the Orca task.
+3. **Enable automatic failover** pins the saved revision to that task and checks the trigger every minute while Orca is open. **Start worker now** skips the trigger and immediately checks the saved worker order and quota.
+4. Use **Refresh status** for the receipt, **Pause failover** to pause an armed task, and **Task history** to see worker activity. To change an armed task’s rules, save the new preset and enable it again for that task.
 
-Orca must be open for automatic checks. The plugin checks quota every minute and waits when a leader's quota reading is missing, stale, or inconclusive. A confirmed Muse limit holds the task until capacity returns. When Muse quota is unknown, the plugin can make one launch attempt for the selected task. If Orca loses the launch receipt, check the task in Orca before proceeding.
+The default preset waits for fresh readings that show both Claude and Codex are exhausted and then selects Muse Spark 1.3. Other triggers can wait for one provider or run when the selected task is ready. Orca chooses the first enabled worker with reported capacity. The optional Muse probe permits a single attempt when its reading is missing. A known Muse cooldown or tracker outage still holds the relevant launch.
+
+If Orca returns a ready dispatch receipt but its details are temporarily unavailable, **Refresh status** checks that same dispatch again. If the receipt is missing or the launch outcome is unknown, check the task in Orca before proceeding.
 
 This setting applies to a ready task's first dispatch on the current Mac. Home Chats and tasks with a prior dispatch use Orca's own handoff and retry procedures.
 
 If you need a new task, create a run using `orca orchestration run-create --objective "Your goal"`. Use the returned run ID with `orca orchestration task-create --run "$orca_run" --spec-file task.md`, then use the returned task ID with `orca orchestration task-update --run "$orca_run" --id "$orca_task" --status ready`. Select **Refresh status** to load the run and task.
+
+## Enroll a supervised task in the local controller
+
+The local controller uses the native Orca task and worker ledger. The first supported health check covers the default local Codex subscription, GPT-6.1 Terra and high reasoning effort in the base quota bucket. Unknown profiles remain ineligible. See the [acceptance status](EVIDENCE.md) before using live dispatch.
+
+1. Pick a disposable, registered local Git worktree. Create a private checkpoint directory outside the worktree and a dedicated plain shell in the worktree titled **Delivery Control Coordinator**. Use that shell to create the Orca run and task. Leave the shell available to act as the task's coordinator.
+2. From this checkout, run `rtk proxy python3 -B -m delivery_control supervised-spec --objective-file objective.txt --checkpoint-directory "$checkpoint_dir"` and save the output as the exact input to Orca `task-create --spec-file`. Set the task to `ready`. The objective in the enrollment must match the objective file.
+3. Save the enrollment as owner-only JSON (mode `0600`). Use the exact Orca worktree ID and the coordinator shell's `tabId` and `leafId` from `orca terminal list`. Order the profiles by priority. The group names have the form `local/<agent>/<account>/<quota-group>`.
+
+```json
+{
+  "schema": 1,
+  "tasks": [
+    {
+      "task": "<Orca task ID>",
+      "run": "<Orca run ID>",
+      "worktree_id": "<Orca worktree ID>",
+      "worktree": "/absolute/path/to/worktree",
+      "checkpoint_directory": "/absolute/private/path/to/checkpoints",
+      "objective": "<exact objective from the file>",
+      "preset": "Local supervised pilot",
+      "coordinator": {"tab_id": "<tabId>", "leaf_id": "<leafId>"},
+      "poll_seconds": 60,
+      "cooldown_seconds": 120,
+      "profiles": [
+        {"id": "terra", "agent": "codex", "model": "gpt-6.1-terra", "effort": "high", "group": "local/codex/default/base"}
+      ]
+    }
+  ]
+}
+```
+
+From the checkout run `rtk proxy python3 -B -m delivery_control supervised-serve --enrollment enrollment.json` to verify native identity without dispatching. After approving the trial's native starts and stops, run the same command with `--apply` and supply `--state <private-ledger-directory>` before `supervised-serve`. Run it as a dedicated process. Use the same enrollment and ledger across restarts. Refrain from independently launching or stopping the same task. If an effect remains unverified, inspect the native task and worker history before authorizing any recovery.
+
+### Run the controller through the Orca plugin
+
+Build the 0.6.3 package from the existing 0.6.2 plugin folder. Pin the package to the intended Orca data directory so it can start from the desktop.
+
+```sh
+rtk proxy python3 -B ui/build_supervised_plugin.py \
+  --base "$vnext_plugin" --profile "$orca_data_directory" --output "$package"
+rtk proxy orca plugin validate "$package" --json
+```
+
+After the owner approves loading this package, use Orca's `plugin dev load`. For enrolled tasks, prepare the exact spec using `supervised-spec` **from the package directory**. The spec records where the worker's checkpoint command lives. Until you have authorization for native starts and stops, leave enrollment outside the plugin's watched directory.
+
+To activate approved enrolled tasks, place the owner-only `enrollment.json` in `plugins-data/local.delivery-control/supervised/` inside the pinned Orca data directory. Make the `supervised` directory mode `0700` and the file mode `0600`. The resident worker runs one controller pass at a time and preserves its ledger in the same directory. Use either the resident worker or the standalone supervisor for a task. Remove the enrollment file from the watched directory to prevent new passes. An in-flight operation still needs reconciliation.
+
+Query current status with `rtk proxy orca plugin dev request local.delivery-control supervisor.read --json`. The reproducible zero-turn test is `rtk proxy python3 -B tests/smoke_supervised_plugin.py "$package"`. It uses a temporary Orca profile and checks background operation before the first request, restart, and the absence of worker dispatches.
 
 ## Sync Delivery Control and the State Machine workflow
 
@@ -57,7 +108,7 @@ python3 -B -m delivery_control --state "$fixture_dir" handoff --goal fixture-pos
 python3 -B -m delivery_control --state "$fixture_dir" status --json
 ```
 
-The handoff reads a fixture waiting for CI with a saved worker checkpoint. Paste the status JSON into **Delivery Control → Overview → Preview → Import status** to inspect the same state in the sidebar. To run the full rehearsal, use a fresh state directory and run `demo` without `--overview`. The fixture watchdog detects quota exhaustion, verifies the old executor stopped, and resumes the same task from its checkpoint with the next eligible model. It retries routing when a later poll confirms availability.
+The handoff reads a fixture waiting for CI with a saved worker checkpoint. Open the local file `panel/index.html?controller` in a browser and use **Overview → Import status** to inspect the same state in the controller rehearsal. To run the full rehearsal, use a fresh state directory and run `demo` without `--overview`. The fixture watchdog detects quota exhaustion, verifies the old executor stopped, and resumes the same task from its checkpoint with the next eligible model. It retries routing when a later poll confirms availability.
 
 Orca supports handoff messages between bots. It also supports replacing a supervised worker on the same orchestration task with `worker-stop` and `worker-start --retry-of`. The Python watchdog used in this section runs against the rehearsal fixture.
 
@@ -67,7 +118,7 @@ To onboard another AI, give it the checkout location, ledger directory, and exac
 
 ## Named failover presets and fixture sessions
 
-In **Preview → Failover → Presets**, create named policies and save immutable versions. In **Preview → Failover → Sessions**, assign a version to a task from an imported controller status. Use `preset-apply` to apply the assignment. The fixture controller enforces the assigned version for dispatch and recovery. Assign a version before starting a task.
+In the browser controller rehearsal at `panel/index.html?controller`, under **Failover → Presets**, create named policies and save immutable versions. In **Failover → Sessions**, assign a version to a task from an imported controller status. Use `preset-apply` to apply the assignment. The fixture controller enforces the assigned version for dispatch and recovery. Assign a version before starting a task.
 
 ### Run with one worker
 
@@ -81,7 +132,7 @@ See the session presets guide for the full controller rehearsal and the supervis
 
 ## Resume an isolated task with live providers
 
-The command-line tools run from a checkout with Python 3.9 or later. The live runner also needs Orca and the signed-in Codex and Muse CLIs on the Mac where it runs. On another Mac, clone the repository and check out the same Git revision used for the sidebar and workflow.
+The standalone live runner needs Python 3.9 or later and the signed-in Codex and Muse CLIs on the Mac where it runs. Use Muse Code 1.4.13 or later. Only the optional Orca worker exit checks below require Orca.
 
 ```sh
 git clone https://github.com/new4761/orca-delivery-control.git
@@ -89,9 +140,9 @@ cd orca-delivery-control
 python3 -B -m delivery_control --help
 ```
 
-Read the current subscription windows with `python3 -B -m delivery_control live-quota`. The runner checks included Codex capacity and verifies the target model and reasoning effort through its local app server. It reads Muse quota from Orca's account tracker. An isolated Muse session also exposes typed turn failures and may report usage. The runner uses that usage to classify a denial only if an exhausted window matches the reset reported by Muse. Token Tracker's session traces can help investigate context use after a run.
+Read the current subscription windows with `python3 -B -m delivery_control live-quota`. The runner checks included Codex capacity and verifies the target model and reasoning effort through its local app server. It reads Muse allowance with `muse usage --json`. If Meta returns no usage, the runner reports `server_sent_no_usage` and the quota is unknown. When a signed-in Claude Code CLI is available, the command also displays the five-hour session and all-model weekly usage it can read from the native `/usage` command. Claude's usage is informational. An isolated Muse session can also return usage alongside a typed turn failure. The runner uses that usage to classify a denial only if an exhausted window matches the reset reported by Muse.
 
-For a new task that has no other executor, put the task and starting context in two small text files and create a private state directory. The runner checks quota before launching. If Muse reports `contextOverflow`, the runner reaps the dedicated Muse process and checks Codex capacity before resuming the saved checkpoint.
+For a new task that has no other executor, put the task and starting context in two small text files and create a private state directory. The runner checks quota before launching. If either provider reports context exhaustion, the runner checks the other provider’s capacity and resumes the same saved checkpoint there when it is ready. Each provider gets at most one attempt for a context overflow.
 
 ```sh
 state_dir=$(mktemp -d "${TMPDIR:-/tmp}/delivery-live.XXXXXX")
@@ -101,7 +152,7 @@ python3 -B -m delivery_control --state "$state_dir" live-start \
 
 Add `--single-worker` to keep this standalone task on the chosen provider. Confirmed quota exhaustion leaves the checkpoint waiting on that provider's reset. A context overflow leaves the checkpoint waiting for a fresh run with a smaller input.
 
-For a disposable Muse check, `live-start --provider muse --probe-muse` permits one primary Muse attempt when Orca's account tracker has no quota reading. A known limit still follows the selected policy. If Muse rejects the attempt and the quota window is unknown, the runner holds the checkpoint without starting Codex. If the denial includes a reset time and quota is still unknown afterward, the same checkpoint can make one more Muse attempt. The probe never applies to a fallback or repeats an ambiguous launch.
+For a disposable Muse check, `live-start --provider muse --probe-muse` permits one primary Muse attempt when the native CLI returns `server_sent_no_usage`. A known limit still follows the selected policy. If Muse rejects the attempt and the quota window is unknown, the runner holds the checkpoint. If the denial includes a reset time and the CLI still returns `server_sent_no_usage` afterward, the same checkpoint can make one more Muse attempt. The probe never applies to a fallback or repeats an ambiguous launch.
 
 For an existing task, confirm that the source executor has stopped and save its last safe checkpoint. Use a fresh private state directory dedicated to that continuation.
 
@@ -122,11 +173,18 @@ For a supervised task on this Mac, use `live-orca-check --dispatch <id> --from-p
 
 Orca also provides a manual same-task retry through `orchestration worker-start --retry-of`. It uses the original task specification, so a task intended for this route needs a checkpoint reference in its original specification. The CLI verifies worker exit, but the retained Muse worker archive must also establish the failure reason before that retry can be automated. An automation `--precheck` can skip scheduled runs. It provides no checkpoint or replay, and Run Now bypasses it.
 
+## Versioned workflow routing
+
+The primary Delivery Control panel supports versioned routing presets and single-agent or leader-plus-worker workflow assignments. For disposable execution, add a Fixture provider, account and deployment, set a quota observation, and assign the exact workflow revision to a fixture session. Sessions and History show the requested and effective model, routing decisions and checkpoint recovery. The supplied default model names are aliases pending native verification.
+
+Open **Delivery Control → Tasks** for supervised dispatch, worker rules, provider usage and task history. The session controller executes only fixtures. Native session binding and checkpoint transfer remain gated.
+
 ## Build and verify
 
 ```sh
 python3 -B ui/build.py
 python3 -B -m unittest discover -s tests -v
+node --test tests/quota.mjs tests/routing.mjs tests/session-routing.mjs
 orca plugin validate .
 ```
 
@@ -136,6 +194,7 @@ For the browser suite, install Playwright and Chromium using Node and npm:
 npm install --no-save --no-package-lock playwright
 npx playwright install chromium
 node tests/browser.mjs
+node tests/session-browser.mjs
 ```
 
 Set `DELIVERY_PLAYWRIGHT` to an existing Playwright module path or `DELIVERY_CHROME` to a compatible browser executable if needed. Browser test screenshots are written to `.artifacts/screenshots/`. See the [delivery and recovery contract](docs/02-DELIVERY-CONTRACT.md) for the state model.

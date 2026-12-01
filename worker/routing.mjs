@@ -1,11 +1,14 @@
+import { defaultSettings, models, pickWorker, triggers, validSettings } from "./settings.mjs";
 import { createHash } from "node:crypto";
 import { isAbsolute, normalize } from "node:path";
 
+const settingsKey = "delivery-control-settings-v1";
 const routeKey = "delivery-control-route-v1";
+const museCooldownKey = "delivery-control-muse-cooldown-v1";
 const runId = /^run_[A-Za-z0-9_-]{1,128}$/;
 const taskId = /^task_[A-Za-z0-9_-]{1,128}$/;
 const dispatchId = /^[A-Za-z0-9][A-Za-z0-9_-]{3,127}$/;
-const launchOptions = { agent: "muse", model: "muse-spark-1.3", effort: "high" };
+const legacyLaunch = { agent: "muse", model: "muse-spark-1.3", effort: "high" };
 const hash = input => createHash("sha256").update(JSON.stringify(input)).digest("hex");
 const text = value => typeof value === "string" ? value.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 160) : "";
 
@@ -20,31 +23,25 @@ function targetInput(input) {
   requireMatch(typeof run === "string" && runId.test(run) && typeof task === "string" && taskId.test(task),
     "Choose an Orca run and a ready task.");
   requireMatch(typeof worktree === "string" && worktree.length <= 4096 &&
-    isAbsolute(worktree) && !/[\x00-\x1f\x7f]/.test(worktree), "Enter the absolute path to an Orca worktree on this Mac.");
+    isAbsolute(worktree) && !/[\x00-\x1f\x7f]/.test(worktree), "Enter the absolute path to an Orca worktree in Orca.");
   return { run, task, worktree: normalize(worktree).replace(/\/$/, "") || "/" };
 }
 
-export function quotaGate(pools, now) {
-  const knownWindows = (provider, lengths) => {
-    const pool = pools.find(item => item.provider === provider);
-    if (pool?.status !== "ok" || !Number.isFinite(pool.observedAt) ||
-        pool.observedAt > now || now - pool.observedAt > 300_000) return [];
-    return Object.entries(lengths).flatMap(([name, minutes]) => {
-      const window = pool.windows?.[name];
-      return window?.minutes === minutes && window.resetsAt > now ? [window.usedPercent] : [];
-    });
-  };
-  const codex = knownWindows("codex", { session: 300, weekly: 10080 });
-  const claude = knownWindows("claude", { session: 300, weekly: 10080 });
-  const muse = knownWindows("muse", { session: 300, weekly: 10080 });
-  if (muse.includes(100)) return "muse_exhausted";
-  if (!codex.includes(100) || !claude.includes(100)) return "waiting_for_leaders";
-  return "ready";
+function museCooldown(pools, now) {
+  const pool = pools.find(row => row.provider === "muse");
+  if (pool?.status !== "ok" || !Number.isFinite(pool.observedAt) || pool.observedAt > now) return 0;
+  let reset = 0;
+  for (const [name, minutes] of [["session",300], ["weekly",10080]]) {
+    const w = pool.windows?.[name];
+    if (w?.minutes === minutes && w.usedPercent === 100 && Number.isSafeInteger(w.resetsAt) && w.resetsAt > now) {
+      reset = Math.max(reset, w.resetsAt);
+    }
+  }
+  return reset;
 }
 
 const messages = {
-  muse_exhausted: "Muse is out of quota. Waiting for its next available window.",
-  waiting_for_leaders: "Waiting for fresh quota readings that confirm both Claude and Codex are exhausted.",
+  tracker_unavailable: "The local quota tracker is unavailable. Retry when Orca can read quota.",
   unknown: "Orca could not confirm the launch. Check the task in Orca before taking further action."
 };
 
@@ -52,6 +49,22 @@ export function createRouting({ storage, command, quota, now = Date.now }) {
   let busy = false;
   let backgroundCheck = null;
   const attemptKey = ({ run, task }) => "delivery-control-attempt-v1." + hash([run, task]);
+
+  async function library() {
+    const value = await storage.get(settingsKey) ?? {active: "Default", presets: [defaultSettings]};
+    requireMatch(Array.isArray(value.presets) && value.presets.every(validSettings),
+      "Saved routing presets could not be read.");
+    const settings = value.presets.find(preset => preset.name === value.active);
+    requireMatch(settings, "The active routing preset is missing.");
+    return {settings, presets: value.presets, models, triggers};
+  }
+
+  async function taskPolicy(input) {
+    const {settings} = await library();
+    requireMatch(input.revision === undefined || input.revision === settings.revision,
+      "Routing settings changed. Refresh and review the saved rules.");
+    return settings;
+  }
 
   async function verified(args, signal, timeout) {
     const reply = await command([...args, "--environment", "local", "--json"], signal, timeout);
@@ -119,7 +132,7 @@ export function createRouting({ storage, command, quota, now = Date.now }) {
     const local = workspace.worktree;
     requireMatch(runtime === workspaceRuntime && local?.path === target.worktree && local.hostId === "local" &&
       local.environment?.id === "local" && !local.isArchived && !local.isBare && typeof local.id === "string",
-      "Choose an available worktree on this Mac.");
+      "Choose an available worktree in Orca.");
     const matches = result.tasks?.filter(row => row.id === target.task && row.run_id === target.run);
     const task = matches?.[0];
     requireMatch(matches?.length === 1 && task.status === "ready" && typeof task.spec === "string" &&
@@ -140,14 +153,21 @@ export function createRouting({ storage, command, quota, now = Date.now }) {
   }
 
   function publicState(record) {
-    if (!record) return { mode: "off", message: "Choose the work to route on this Mac." };
+    if (!record) return { mode: "off", message: "Choose a ready task to enable routing." };
     const { target, mode, message, receipt, updatedAt } = record;
-    return { mode, message, receipt, updatedAt,
-      target: { run: target.run, task: target.task, worktree: target.worktree, title: target.title } };
+    return { mode: mode === "confirming" ? "unknown" : mode, message, receipt, updatedAt,
+      target: { run: target.run, task: target.task, worktree: target.worktree, title: target.title,
+        preset:target.policy?.name ?? "Default", revision: target.policy?.revision ?? 0, model: target.launch?.model } };
   }
 
   async function state() {
     const record = await storage.get(routeKey);
+    if (!busy && record?.mode === "confirming") {
+      return exclusive(async () => {
+        const latest = await storage.get(routeKey);
+        return latest?.mode === "confirming" ? confirmLaunch(latest) : publicState(latest);
+      });
+    }
     if (!busy && record?.mode === "launching") {
       return publicState({ ...record, mode: "unknown", message: messages.unknown });
     }
@@ -170,10 +190,11 @@ export function createRouting({ storage, command, quota, now = Date.now }) {
     }
   }
 
-  async function launch(target) {
+  async function launch(target, launchOptions) {
+    target = { ...target, launch: launchOptions };
     // The durable marker stays even across a crash or an ambiguous launch response.
     await storage.set(attemptKey(target), { recordedAt: now() });
-    await save(target, "launching", "Starting one Muse worker in Orca.");
+    await save(target, "launching", "Starting " + launchOptions.model + " in Orca.");
     let receipt = null;
     try {
       const [started, runtime] = await orchestration(["worker-start", "--run", target.run, "--task", target.task,
@@ -183,20 +204,46 @@ export function createRouting({ storage, command, quota, now = Date.now }) {
         dispatchId.test(started.dispatchId), messages.unknown);
       receipt = started.dispatchId;
       requireMatch(started.state === "ready", messages.unknown);
+    } catch {
+      return save(target, "unknown", messages.unknown, receipt);
+    }
+    // Persist a ready receipt before its independent readback. Refresh can retry the read.
+    const record = { target, mode: "confirming", receipt, updatedAt: now(),
+      message: "Orca returned a launch receipt. Refresh status to verify the dispatch." };
+    await storage.set(routeKey, record);
+    return confirmLaunch(record);
+  }
+
+  async function confirmLaunch(record) {
+    const { target, receipt } = record;
+    const launchOptions = target.launch ?? legacyLaunch;
+    try {
       const [{ dispatch, worker }, workerRuntime] = await orchestration(["worker-show", "--dispatch", receipt]);
       const launch = worker?.startOptions?.launch;
-      requireMatch(workerRuntime === runtime && dispatch?.id === receipt && dispatch.taskId === target.task &&
+      requireMatch(workerRuntime === target.runtime && dispatch?.id === receipt && dispatch.taskId === target.task &&
         dispatch.runId === target.run && dispatch.hostScope?.kind === "local" && dispatch.hostScope.hostId === "local" &&
         worker?.dispatchId === receipt && worker.worktreeId === target.worktreeId &&
         ["requested", "effective"].every(kind => Object.entries(launchOptions).every(([field, value]) =>
           launch?.[kind]?.[field] === value)), messages.unknown);
     } catch {
-      return save(target, "unknown", messages.unknown, receipt);
+      return publicState(record);
     }
-    return save(target, "started", "Orca started one Muse worker for this task.", receipt);
+    return save(target, "started", "Orca started " + launchOptions.model + " for this task.", receipt);
   }
 
-  const readPools = signal => quota(signal).catch(() => []);
+  async function checkQuota(signal, settings, manual = false) {
+    const savedReset = await storage.get(museCooldownKey) ?? 0;
+    let pools;
+    try {
+      pools = await quota(signal);
+    } catch {
+      return {message: messages.tracker_unavailable};
+    }
+    const checkedAt = now();
+    const reset = museCooldown(pools, checkedAt);
+    if (reset > savedReset) await storage.set(museCooldownKey, reset);
+    return pickWorker(settings, pools, checkedAt, Math.max(reset, savedReset), manual);
+  }
 
   async function pause() {
     const check = backgroundCheck;
@@ -218,10 +265,11 @@ export function createRouting({ storage, command, quota, now = Date.now }) {
     const completed = exclusive(async () => {
       const record = await storage.get(routeKey);
       if (record?.mode !== "armed" || signal.aborted) return;
-      const pools = await readPools(signal);
+      const settings = record.target.policy ?? defaultSettings;
+      requireMatch(validSettings(settings), "Invalid task routing rules.");
+      const gate = await checkQuota(signal, settings);
       if (signal.aborted) return;
-      const gate = quotaGate(pools, now());
-      if (gate !== "ready") return save(record.target, "armed", messages[gate]);
+      if (!gate.launch) return save(record.target, "armed", gate.message);
       let target;
       try {
         target = await verifyTarget(record.target, signal, record.target);
@@ -231,10 +279,11 @@ export function createRouting({ storage, command, quota, now = Date.now }) {
         return save(record.target, "armed", "Waiting for Orca to verify the selected task.");
       }
       if (signal.aborted) return;
-      const finalGate = quotaGate(pools, now());
-      if (finalGate !== "ready") return save(record.target, "armed", messages[finalGate]);
+      const finalGate = await checkQuota(signal, settings);
+      if (signal.aborted) return;
+      if (!finalGate.launch) return save(record.target, "armed", finalGate.message);
       backgroundCheck = null;
-      return launch(target);
+      return launch({...target, policy: settings}, finalGate.launch);
     }, true);
     backgroundCheck = { controller, completed };
     return completed.finally(() => {
@@ -244,16 +293,33 @@ export function createRouting({ storage, command, quota, now = Date.now }) {
 
   return {
     state, runs, tasks, pause, tick,
+    settings: library,
+    configure: input => exclusive(async () => {
+      requireMatch(validSettings(input), "Select at least one valid worker and quota trigger.");
+      const {settings: current, presets} = await library();
+      requireMatch(input.revision === current.revision, "Settings changed elsewhere. Reload the saved rules.");
+      const settings = {name:input.name, revision: current.revision + 1, trigger: input.trigger, probeMuse: input.probeMuse,
+        workers: input.workers.map(({agent, model, enabled}) => ({agent, model, enabled}))};
+      const updated = presets.filter(preset => preset.name !== settings.name).concat(settings);
+      await storage.set(settingsKey, {active: settings.name, presets: updated});
+      return {settings, presets: updated, models, triggers};
+    }),
     arm: (input, signal) => exclusive(async () => {
-      const target = await verifyTarget(input, signal);
+      const settings = await taskPolicy(input);
+      const exhaustedByTrigger = settings.trigger === "both" ? ["claude","codex"] : [settings.trigger];
+      requireMatch(settings.workers.some(row => row.enabled && !exhaustedByTrigger.includes(row.agent)),
+        "Enable a worker outside the quota trigger, or select the ready-task trigger.");
+      const target = {...await verifyTarget(input, signal), policy: settings};
       if (signal?.aborted) return;
       return save(target, "armed", "Automatic failover is enabled. Orca checks quota every minute.");
     }),
     start: (input, signal) => exclusive(async () => {
-      const target = await verifyTarget(input, signal);
-      if (quotaGate(await readPools(signal), now()) === "muse_exhausted") return { error: messages.muse_exhausted };
+      const settings = await taskPolicy(input);
+      const target = {...await verifyTarget(input, signal), policy: settings};
+      const gate = await checkQuota(signal, settings, true);
+      if (!gate.launch) return {error: gate.message};
       if (signal?.aborted) return;
-      return launch(target);
+      return launch(target, gate.launch);
     })
   };
 }

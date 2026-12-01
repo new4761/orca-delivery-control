@@ -111,3 +111,24 @@ dialog::backdrop { background: #0a132295; }
   padding: 8px 9px; background: var(--paper); }
 .session-summary { border-top: 1px solid var(--line); padding-top: 9px; }
 .session-summary .pill { justify-self: start; white-space: normal; }
+
+body:has(.rules-form), body:has(#route-worktree) { min-height: 100vh; }
+main, header > .brand, header > .tabs { width: 100%; max-width: 760px; margin-inline: auto; }
+.rules-form { gap: 12px; }
+.rules-form .card { padding: 14px; gap: 11px; }
+.workers { display: grid; list-style: none; padding: 0; margin: 0; }
+.worker-rule { padding: 8px 0 11px; border-bottom: 1px solid var(--line); display: grid; gap: 4px; }
+.worker-rule:last-child { border-bottom: 0; }
+.worker-rule > label, .worker-rule > p { margin-left: 26px; }
+.rule-top { display: flex; align-items: center; gap: 8px; }
+.rank-number { width: 18px; color: var(--muted); font: 12px ui-monospace, monospace; }
+.agent-name, .check-row { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+.agent-name { font-size: 14px; font-weight: 650; }
+.rank-actions { margin-left: auto; display: flex; gap: 5px; }
+.rank-actions button { min-width: 36px; min-height: 36px; font-size: 15px; }
+.check-row { border-top: 1px solid var(--line); padding-top: 10px; }
+.rule-footer { display: flex; gap: 8px; flex-wrap: wrap; }
+.rule-footer button, .tabs button { min-height: 42px; }
+@media (min-width: 650px) {
+  .rules-form { grid-template-columns: minmax(180px,.8fr) minmax(280px,1.3fr); align-items: start; }
+}

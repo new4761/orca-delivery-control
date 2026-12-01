@@ -1,13 +1,12 @@
 "use strict";
-const root = document.getElementById("app");
-const feedback = document.getElementById("feedback");
 const defaults = JSON.parse(document.getElementById("defaults").textContent);
 const host = window.orca;
 const draftKey = "delivery-control-draft-v1";
 const snapshotKey = "delivery-control-snapshot-v1";
 const presetKey = "delivery-control-presets-v1";
 const museQuotaDefaults = {five_hour:"wait", weekly:"failover"};
-const names = ["Overview", "Failover", "Providers", "History"];
+const names = rehearsal ? ["Overview", "Failover", "Providers", "History"] : ["Routing", "Tasks", "Providers", "History"];
+const taskLabels = {Routing:"Worker rules", Tasks:"Dispatch", Providers:"Provider usage", History:"Task history"};
 const providerNames = { codex: "Codex", muse: "Muse", claude: "Claude" };
 const clone = value => JSON.parse(JSON.stringify(value));
 const label = value => String(value || "Unknown").toLowerCase().replaceAll("_", " ")
@@ -25,17 +24,20 @@ function timestamp(value, withDate = true) {
 }
 const age = value => value == null ? "Unknown" : Math.floor(value / 3600) + "h " + Math.floor(value / 60 % 60) + "m";
 
-let page = "Overview", role = "leader", view = defaults.fixture, imported = false;
+let page = rehearsal ? "Overview" : "Tasks", role = "leader", view = defaults.fixture, imported = false;
 let draft = clone(defaults.policy), baselineRevision = 0, dirty = false, ready = false, dragging = null;
 let simulation = "healthy", trace = null, filter = {}, busy = false;
 let catalog = {revision:0, presets:[], assignments:[]}, catalogReady = false, catalogBusy = false;
 let editorPreset = "", legacyDraft = clone(defaults.policy), sessionChoice = "", assignChoice = "";
 let failoverView = "presets";
 const hasHostBridge = typeof host?.plugin?.request === "function";
-let liveSource = hasHostBridge, quota = null, quotaLoading = false, quotaError = false;
+const liveSource = !rehearsal;
+let quota = null, quotaLoading = false, quotaError = false;
 let activity = null, activityLoading = false, activityError = false;
 const routeForm = {run:"", task:"", worktree:""};
 let route = null, routeRuns = [], routeTasks = [], routeBusy = false;
+let catalogRules = null, savedRules = null, editRules = null;
+let rulesBusy = false, rulesError = "", rulesNotice = "";
 let routeError = "", routeInitialized = false;
 
 function el(tag, cls, ...children) {
@@ -589,16 +591,114 @@ function failover() {
   return [switcher, presetPanel(), initial, simulationCard];
 }
 
+function rulesChanged() {
+  return JSON.stringify(savedRules) !== JSON.stringify(editRules);
+}
+
+async function loadRules(save = false) {
+  if (rulesBusy) return;
+  rulesBusy = true;
+  rulesError = "";
+  rulesNotice = "";
+  renderKeepingFocus();
+  try {
+    const result = await host.plugin.request(save ? "route.configure" : "route.settings",
+      save ? clone(editRules) : null, {timeoutMs: 10_000});
+    if (!result?.settings) throw Error(result?.error || "Could not read routing settings.");
+    catalogRules = result;
+    savedRules = result.settings;
+    editRules = clone(savedRules);
+    if (save) rulesNotice = "Settings saved.";
+  } catch (error) {
+    rulesError = error.message || "Orca could not read routing settings.";
+  } finally {
+    rulesBusy = false;
+    renderKeepingFocus();
+  }
+}
+
+function routingEditor() {
+  if (!editRules) return [line("Routing rules"), card(rulesError ? explain("Settings unavailable", rulesError) :
+    small("Reading saved rules…"), rulesError && button("Retry", () => loadRules()))];
+  const changed = () => { rulesNotice = ""; renderKeepingFocus(); };
+  const presetNames = [...new Set([...catalogRules.presets.map(row => row.name), editRules.name])];
+  const picker = selectField("Routing preset", presetNames.map(name => [name, name]), editRules.name, name => {
+    const selected = catalogRules.presets.find(row => row.name === name);
+    if (selected) editRules = {...clone(selected), revision:savedRules.revision};
+    changed();
+  });
+  picker.querySelector("select").id = "preset-choice";
+  function newPreset() {
+    const input = el("input", "text-input");
+    input.maxLength = 48;
+    const error = small("");
+    const modal = dialog("New routing preset", el("label", "", "Preset name", input),
+      small("Start with the rules currently shown."), error, button("Create draft", () => {
+        const name = input.value.trim();
+        if (!name || presetNames.some(item => item.toLowerCase() === name.toLowerCase())) {
+          error.textContent = "Choose a unique preset name."; input.focus(); return;
+        }
+        editRules.name = name; modal.close(); changed(); document.getElementById("preset-choice")?.focus();
+      }, {cls:"primary"}));
+    modal.lastElementChild.querySelector("button").textContent = "Cancel";
+    input.focus();
+  }
+  const trigger = selectField("Start a worker when", Object.entries(catalogRules.triggers), editRules.trigger,
+    value => { editRules.trigger = value; changed(); });
+  trigger.querySelector("select").id = "trigger";
+  const rows = editRules.workers.map((worker, index, all) => {
+    const provider = providerNames[worker.agent];
+    const toggle = el("input");
+    toggle.type = "checkbox"; toggle.checked = worker.enabled; toggle.id = "enable-" + worker.agent;
+    toggle.setAttribute("aria-label", "Enable " + provider);
+    toggle.onchange = () => {worker.enabled = toggle.checked; changed();};
+    const list = Object.entries(catalogRules.models[worker.agent]);
+    const model = selectField(provider + " model", list, worker.model, value => {worker.model = value; changed();});
+    model.querySelector("select").id = "model-" + worker.agent;
+    function move(direction) {
+      const next = index + direction;
+      [all[index], all[next]] = [all[next], all[index]];
+      changed();
+      document.getElementById("enable-" + worker.agent)?.focus();
+    }
+    return el("li", "worker-rule", el("div", "rule-top",
+      el("span", "rank-number", String(index + 1)), el("label", "agent-name", toggle, provider),
+      el("div", "rank-actions",
+        button("↑", () => move(-1), {name:"Move " + provider + " up",disabled:index === 0}),
+        button("↓", () => move(1), {name:"Move " + provider + " down",disabled:index === all.length - 1}))),
+      list.length > 1 ? model : small(list[0][1]));
+  });
+  const probe = el("input"); probe.id = "probe-muse"; probe.type = "checkbox"; probe.checked = editRules.probeMuse;
+  probe.onchange = () => { editRules.probeMuse = probe.checked; changed(); };
+  const dirtyRules = rulesChanged();
+  const enabled = editRules.workers.some(row => row.enabled);
+  const form = el("fieldset", "stack rules-form", card(el("div","between",el("h3", "", "Preset"),
+    button("New preset", newPreset)), picker, trigger),
+    card(el("h3", "", "Worker priority"), small("Orca starts the first enabled model with available quota. Workers use high effort."),
+      el("ol", "workers", rows), el("label", "check-row", probe, "Allow one Muse attempt when its quota is unknown.")));
+  form.disabled = rulesBusy;
+  return [line("Routing rules", pill(dirtyRules ? "Unsaved changes" : savedRules.revision ? "Saved" : "Defaults", dirtyRules ? "warn" : "good")),
+    form, !enabled && explain("Choose a worker", "Enable at least one model before saving."),
+    rulesError && explain("Could not save settings", rulesError),
+    el("div", "rule-footer", button(rulesBusy ? "Saving…" : "Save rules", () => loadRules(true),
+      {cls:"primary", id:"save-rules",disabled:rulesBusy || !dirtyRules || !enabled}),
+      rulesError ? button("Reload saved rules", () => loadRules()) :
+      dirtyRules ? button("Discard changes", () => { editRules = clone(savedRules); changed(); }) :
+      button("Choose a task", () => navigate("Tasks"))),
+    rulesNotice && small(rulesNotice), small("Saved rules apply when you start or enable a task. Already armed tasks keep their rules.")];
+}
+
 async function updateRoute(method, input) {
   if (routeBusy) return;
   routeBusy = true;
   routeError = "";
-  const onFailover = () => liveSource && page === "Failover";
+  const onFailover = () => liveSource && page === "Tasks";
   if (onFailover()) renderKeepingFocus();
   const request = (name, data, timeoutMs = 25_000) =>
     host.plugin.request("route." + name, data ?? null, {timeoutMs});
   try {
     if (method === "load") {
+      if (!savedRules || (!rulesChanged() && !rulesBusy)) await loadRules();
       const [state, recent] = await Promise.all([request("state"), request("runs")]);
       route = state;
       routeRuns = recent.runs;
@@ -624,14 +724,15 @@ async function updateRoute(method, input) {
 }
 
 function confirmRoute(method) {
-  const target = {...routeForm};
+  const target = {run:routeForm.run, task:routeForm.task, worktree:routeForm.worktree, revision:savedRules.revision};
   const manual = method === "start";
-  const title = manual ? "Start one Muse worker now?" : "Enable automatic failover?";
+  const title = manual ? "Start one worker now?" : "Enable automatic failover?";
   const task = routeTasks.find(row => row.id === target.task)?.title || target.task;
   const modal = dialog(title,
-    el("p", "", manual ? "Orca will start a new Muse worker for this task." :
-      "Orca will start one Muse worker for this task when both Claude and Codex are confirmed out of quota."),
-    small("If Muse quota is unknown, Orca can still make one launch attempt."),
+    el("p", "", manual ? "Orca will start the first available worker in your saved order." :
+      "Orca will check the saved trigger every minute for this task."),
+    fields([["Preset", savedRules.name], ["Trigger", manual ? "Start now" : catalogRules.triggers[savedRules.trigger]],
+      ["Worker order", savedRules.workers.filter(row => row.enabled).map(row => catalogRules.models[row.agent][row.model]).join(" → ")]]),
     fields([["Task", task], ["Worktree", target.worktree]]),
     button(manual ? "Start worker" : "Enable failover", () => {
       modal.close();
@@ -671,16 +772,16 @@ function liveFailover() {
   taskSelect.id = "route-task";
   runSelect.disabled = routeBusy;
   taskSelect.disabled = routeBusy || !routeForm.run;
-  const start = button("Start Muse now", () => confirmRoute("start"), {id:"route-start", cls:"primary"});
+  const start = button("Start worker now", () => confirmRoute("start"), {id:"route-start", cls:"primary"});
   const arm = button("Enable automatic failover", () => confirmRoute("arm"), {id:"route-arm"});
   const locked = route?.mode === "launching" || (["started", "unknown"].includes(route?.mode) &&
     route.target.run === routeForm.run && route.target.task === routeForm.task);
   function updateButtons() {
-    const available = !routeBusy && !locked && routeTasks.some(row => row.id === routeForm.task) &&
+    const available = !!savedRules && !rulesChanged() && !rulesBusy && !routeBusy && !locked && routeTasks.some(row => row.id === routeForm.task) &&
       routeForm.worktree.startsWith("/");
     start.disabled = !available;
     arm.disabled = !available || (route?.mode === "armed" && ["run", "task", "worktree"].every(
-      key => route.target[key] === routeForm[key]));
+      key => route.target[key] === routeForm[key]) && (route.target.revision ?? 0) === savedRules?.revision);
   }
   updateButtons();
   path.oninput = () => { routeForm.worktree = path.value; updateButtons(); };
@@ -690,13 +791,15 @@ function liveFailover() {
       route && pill(stateNames[route.mode], route.mode === "unknown" ? "warn" : "")),
     el("p", "", route?.message || "Reading Orca’s failover settings…"),
     route?.target && fields([["Task", route.target.title], ["Worktree", route.target.worktree],
-      ...(route.receipt ? [["Dispatch", route.receipt]] : [])]),
+      ["Rules", (route.target.preset ?? "Default") + " · r" + (route.target.revision ?? 0)], ...(route.target.model ? [["Model", route.target.model]] : []), ...(route.receipt ? [["Dispatch", route.receipt]] : [])]),
     el("div", "toolbar", button("Refresh status", () => updateRoute("load"), {id:"route-refresh", disabled:routeBusy}),
       route?.mode === "armed" && button("Pause failover", () => updateRoute("pause"),
         {id:"route-pause", disabled:routeBusy})));
   routeStatus.setAttribute("aria-live", "polite");
-  return [routeStatus, card(el("h2", "", "Single-worker failover"), small("Muse Spark 1.3 · High"),
-    small("Choose a ready, unassigned Orca task and the worktree where Muse should run."),
+  return [routeStatus, card(el("h2", "", "Task dispatch"),
+    small("Choose a ready task and its registered worktree."),
+    rulesChanged() && explain("Unsaved routing rules", "Save or discard your changes in Worker rules first."),
+    rulesError && explain("Routing settings unavailable", rulesError),
     runField, taskField, el("label", "stack", el("span", "small", "Local worktree path"), path),
     routeError && explain("Failover needs attention", routeError),
     el("div", "toolbar", start, arm))];
@@ -726,7 +829,7 @@ async function refreshQuota() {
 function liveProviderCards() {
   const windowTitles = {session:"Session", weekly:"Weekly", monthly:"Monthly", fableWeekly:"Fable weekly"};
   const copy = quotaError ? "Couldn’t read Orca’s account tracker. Refresh to try again." :
-    "Quota from Orca’s account tracker on this Mac.";
+    "Quota from Orca’s account tracker.";
   return [line("Provider quota", button(quotaLoading ? "Reading quota…" : "Refresh", refreshQuota, {id:"refresh-quota"})),
     small(copy),
     ...Object.entries(providerNames).map(([provider, name]) => {
@@ -783,7 +886,7 @@ async function refreshActivity() {
 function liveActivity(historyView = false) {
   const workers = activity?.workers;
   const copy = activityLoading ? "Reading Orca’s worker records…" : activityError ?
-    "Couldn’t read Orca’s worker records on this Mac." : !workers?.length ?
+    "Couldn’t read Orca’s worker records." : !workers?.length ?
     "No local dispatches were returned." : activity.hasMore ?
     `Showing ${workers.length} local dispatches from the newest page. Older records are available in Orca.` :
     `Showing ${workers.length} local ${workers.length === 1 ? "dispatch" : "dispatches"}.`;
@@ -799,35 +902,18 @@ function liveActivity(historyView = false) {
   return [card(el("div", "between", el("h2", "", "Orca worker activity"), refresh), small(copy), content,
     !historyView && workers?.length > 0 && wrap(button("View worker history", () => navigate("History")))),
     !historyView && card(el("h2", "", "Single-worker failover"),
-      small("Start one Muse worker for a ready Orca task on this Mac."),
+      small("Start one Muse worker for a ready Orca task."),
       wrap(button("Set up failover", () => navigate("Failover"))))];
 }
 
 function refreshVisibleSource() {
-  if (!liveSource) return;
+  if (!liveSource || !hasHostBridge) return;
+  if (page === "Routing" && !editRules) loadRules();
   if (page === "Providers") refreshQuota();
-  if (page === "Failover") updateRoute("load");
+  if (page === "Tasks") updateRoute("load");
   if (showsActivity()) refreshActivity();
 }
 
-function sourceChooser() {
-  const options = el("div", "segment", [[true, "This Mac"], [false, "Preview"]].map(([live, name]) => {
-    const id = "data-source-" + live;
-    const control = button(name, () => {
-      if (liveSource === live) return;
-      liveSource = live;
-      if (live && failoverView === "sessions") failoverView = "presets";
-      render();
-      document.getElementById(id)?.focus();
-      refreshVisibleSource();
-    }, {id});
-    control.setAttribute("aria-pressed", String(liveSource === live));
-    return control;
-  }));
-  options.setAttribute("role", "group");
-  options.setAttribute("aria-label", "Data source");
-  return options;
-}
 const titles = {
   launch_intent:"Launch requested", launch_claimed:"Execution accepted", continuation_held:"Continuation held",
   continuation_claimed:"Continuation claimed", fence_verified:"Old executor fenced", wait_started:"Wait started",
@@ -865,35 +951,38 @@ function navigate(name) {
 }
 function render() {
   const tab = name => {
-    const control = button(name, () => navigate(name));
+    const control = button(rehearsal ? name : taskLabels[name], () => navigate(name));
     if (name === page) control.setAttribute("aria-current", "page");
     return control;
   };
   const nav = el("nav", "tabs", names.map(tab));
-  nav.setAttribute("aria-label", "Delivery Control");
-  const source = liveSource ? "This Mac · v" + defaults.version :
-    (imported ? "Disconnected · Last observed" : "Fixture preview") + " · " + timestamp(view.observed_ts);
-  const header = el("header", "", el("div", "brand",
-    el("div", "mark", "⇄"), el("div", "brand-content", el("h1", "", "Delivery Control"),
-      small(source)),
-    !liveSource && pill("Preview", "mode")), nav);
-  header.querySelector(".mark").setAttribute("aria-hidden", "true");
-  const draw = {Overview:liveSource ? liveActivity : overview, Failover:liveSource ? liveFailover : failover, Providers:providers,
-    History:liveSource ? () => liveActivity(true) : history};
-  root.replaceChildren(header, el("main", "", hasHostBridge && sourceChooser(), draw[page]()));
+  nav.setAttribute("aria-label", rehearsal ? "Delivery Control" : "Task controls");
+  const draw = liveSource ? {Routing:routingEditor, Tasks:liveFailover, Providers:liveProviderCards,
+    History:() => liveActivity(true)} : {Overview:overview, Failover:failover, Providers:providers, History:history};
+  if (rehearsal) {
+    const mark = el("div", "mark", "⇄");
+    mark.setAttribute("aria-hidden", "true");
+    const header = el("header", "", el("div", "brand", mark,
+      el("div", "brand-content", el("h1", "", "Delivery Control"),
+        small((imported ? "Disconnected · Last observed" : "Controller sample") + " · " + timestamp(view.observed_ts))),
+      pill("Controller rehearsal")), nav);
+    root.replaceChildren(header, el("main", "", draw[page]()));
+    return;
+  }
+  root.replaceChildren(nav, el("div", "task-content", hasHostBridge ? draw[page]() :
+    card(el("h2", "", "Open in Orca"), small("Open Delivery Control in the Orca sidebar to dispatch tasks."))));
 }
 
 function renderKeepingFocus() {
-  const currentId = document.activeElement?.id;
-  const activeTab = document.activeElement?.getAttribute("aria-current") === "page";
+  const active = document.activeElement;
   render();
-  if (currentId) document.getElementById(currentId)?.focus();
-  if (activeTab) root.querySelector("[aria-current=page]")?.focus();
+  if (!root.isConnected || active?.isConnected) return;
+  if (active?.id) document.getElementById(active.id)?.focus();
+  if (active?.getAttribute("aria-current") === "page") root.querySelector("[aria-current=page]")?.focus();
 }
 
-render();
-refreshVisibleSource();
 (async () => {
+  if (!rehearsal) return;
   try {
     const saved = await readLocal();
     if (saved?.version > 0 && saved?.policy?.roles?.leader?.models && saved.policy?.roles?.worker?.models) {
@@ -922,3 +1011,10 @@ refreshVisibleSource();
   }
   renderKeepingFocus();
 })();
+
+return {
+  show() {
+    render();
+    refreshVisibleSource();
+  }
+};

@@ -39,7 +39,7 @@ python3 -B -m delivery_control --state "$rehearsal_dir" demo
 python3 -B -m delivery_control --state "$rehearsal_dir" handoff --goal fixture-pos-101
 ```
 
-Expected result is `COMPLETED` with two context rotations, one merge, one deploy, and one reconciliation, all simulated. The terminal handoff should say to stop. To show a state in the installed sidebar, use `status --json` for the same ledger and paste the result into **Delivery Control → Overview → Import status**.
+Expected result is `COMPLETED` with two context rotations, one merge, one deploy, and one reconciliation, all simulated. The terminal handoff should say to stop. Open `panel/index.html?controller` as a local file in a browser. Paste the output of `status --json` from the same ledger into **Overview → Import status**.
 
 ## Local and native scope
 

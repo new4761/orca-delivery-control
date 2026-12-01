@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from contextlib import contextmanager
@@ -16,6 +17,22 @@ def window(minutes, used):
 
 
 class LiveRoutingTests(unittest.TestCase):
+    def test_codex_overflow_waits_for_muse_then_resumes_the_same_checkpoint(self):
+        def quota(provider, *_):
+            if provider == "muse" and clock.return_value < NOW + 60:
+                return {"status": "wait", "recheck_at": NOW + 60}
+            return {"status": "ready"}
+
+        with tempfile.TemporaryDirectory() as state, patch.object(live.time, "time", return_value=NOW) as clock, \
+                patch.object(live, "observe", side_effect=quota), patch.object(live, "turn", side_effect=[
+                    {"status": "context_exhausted"}, {"status": "completed", "text": "done"}]) as turn:
+            pending = live.run(state, "task", "checkpoint", POLICY, "codex", "start")
+            self.assertEqual((pending["status"], pending["retry_at"]), ("waiting", NOW + 60))
+            clock.return_value += 60
+            result = live.run(state)
+            self.assertEqual((result["status"], result["attempts"]), ("completed", ["codex", "muse"]))
+            self.assertEqual(turn.call_args_list[0].args[2], turn.call_args_list[1].args[2])
+
     def test_standalone_worker_stays_pinned_across_quota_wait_and_continue(self):
         with tempfile.TemporaryDirectory() as state, patch.object(live.time, "time", return_value=NOW) as clock, \
                 patch.object(live, "observe", return_value={"status": "failover", "recheck_at": NOW + 120}) as quota, \
@@ -95,21 +112,46 @@ class LiveRoutingTests(unittest.TestCase):
         self.assertEqual(live.quota_decision([window(60, 100)], False, POLICY, NOW)["status"], "hold")
         self.assertEqual(live.quota_decision([window(10080, 20)], None, POLICY, NOW)["status"], "hold")
 
-    def test_stale_or_partial_muse_status_cannot_establish_capacity(self):
-        pool = {"provider": "muse", "status": "ok", "updatedAt": (NOW - 301) * 1000,
-                "usageMetadata": {"source": "cli"},
-                "session": {"windowMinutes": 300, "usedPercent": 10, "resetsAt": (NOW + 3600) * 1000},
-                "weekly": {"windowMinutes": 10080, "usedPercent": 60, "resetsAt": (NOW + 86400) * 1000}}
-        self.assertEqual(live.tracked_muse_quota(pool, POLICY, NOW)["status"], "hold")
-        pool["updatedAt"] = (NOW - 20) * 1000
-        self.assertEqual(live.tracked_muse_quota(pool, POLICY, NOW)["status"], "ready")
-        wrong_pool = dict(pool, provider="codex")
-        self.assertEqual(live.tracked_muse_quota(wrong_pool, POLICY, NOW),
+    def test_native_muse_usage_without_orca_distinguishes_the_two_windows(self):
+        current = {"usedPercent": 10.5, "resetsAtMs": (NOW + 3600) * 1000 + 1}
+        weekly = {"usedPercent": 60, "resetsAtMs": (NOW + 86400) * 1000}
+        allowance = {"asOfMs": (NOW - 20) * 1000, "window": current, "weekly": weekly}
+        payload = {"schemaVersion": 1, "allowance": allowance}
+        with patch.object(muse.subprocess, "run") as run, patch.object(live.time, "time", return_value=NOW), \
+                patch.dict(live.os.environ, {"MODEL_API_KEY": "fixture", "MUSE_LAUNCHER_INSTALL": "fixture"}):
+            def response(*args, **kwargs):
+                return Mock(stdout=json.dumps(payload))
+
+            run.side_effect = response
+            decision = live.observe("muse", "/fixture", POLICY)
+            self.assertEqual((decision["status"], decision["source"]), ("ready", "muse_cli"))
+            self.assertEqual(decision["windows"]["five_hour"],
+                             {"used_percent": 10.5, "reset_at": NOW + 3601})
+            self.assertEqual(run.call_args.args[0], ["muse", "usage", "--json"])
+            self.assertEqual(run.call_args.kwargs["cwd"], "/fixture")
+            self.assertEqual(run.call_args.kwargs["env"]["MUSE_NO_AUTO_UPDATE"], "1")
+            self.assertNotIn("MODEL_API_KEY", run.call_args.kwargs["env"])
+            self.assertNotIn("MUSE_LAUNCHER_INSTALL", run.call_args.kwargs["env"])
+
+            current["usedPercent"] = 100
+            decision = live.observe("muse", "/fixture", POLICY)
+            self.assertEqual((decision["status"], decision["reason"]), ("wait", "five_hour"))
+            weekly["usedPercent"] = 100
+            decision = live.observe("muse", "/fixture", POLICY)
+            self.assertEqual((decision["status"], decision["reason"]), ("failover", "weekly"))
+
+    def test_stale_partial_or_ambiguous_native_muse_usage_cannot_confirm_readiness(self):
+        weekly = {"usedPercent": 40, "resetsAtMs": (NOW + 86400) * 1000}
+        window = {"usedPercent": 20, "resetsAtMs": (NOW + 3600) * 1000}
+        complete = dict(asOfMs=NOW * 1000, window=window, weekly=weekly)
+        for allowance in (None, dict(complete, asOfMs=(NOW - 301) * 1000), dict(complete, weekly=None),
+                          dict(complete, window=dict(window, windowDurationMins=60)),
+                          dict(complete, weekly=dict(weekly, resetsAtMs=NOW + 86400))):
+            with self.subTest(allowance=allowance):
+                decision = live.muse_cli_quota({"schemaVersion": 1, "allowance": allowance}, POLICY, NOW)
+                self.assertEqual(decision["status"], "hold")
+        self.assertEqual(live.muse_cli_quota({"schemaVersion": 2, "allowance": complete}, POLICY, NOW),
                          {"status": "hold", "reason": "quota_read_unavailable"})
-        pool["session"]["resetsAt"] += 1
-        self.assertEqual(live.tracked_muse_quota(pool, POLICY, NOW)["windows"]["five_hour"]["reset_at"], NOW + 3601)
-        pool["weekly"] = None
-        self.assertEqual(live.tracked_muse_quota(pool, POLICY, NOW)["status"], "hold")
 
     def test_five_hour_wait_never_checks_or_starts_fallback(self):
         quota = Mock(return_value={"status": "wait", "reason": "five_hour"})
@@ -127,7 +169,7 @@ class LiveRoutingTests(unittest.TestCase):
         quota.assert_called_once_with("muse")
 
     def test_explicit_muse_probe_is_consumed_on_unknown_quota_denial(self):
-        unknown = {"status": "hold", "reason": "unknown_quota", "source": "orca_account_tracker"}
+        unknown = {"status": "hold", "reason": "server_sent_no_usage", "source": "muse_cli"}
         with tempfile.TemporaryDirectory() as state, \
                 patch.object(live.time, "time", return_value=NOW) as clock, \
                 patch.object(live, "observe", return_value=unknown) as observe, \
@@ -154,10 +196,11 @@ class LiveRoutingTests(unittest.TestCase):
             self.assertEqual([call.args[0] for call in turn.call_args_list], ["muse", "muse"])
             self.assertTrue(all(call.args[0] == "muse" for call in observe.call_args_list))
 
-    def test_muse_probe_respects_known_wait_and_unavailable_tracker(self):
+    def test_muse_probe_respects_known_wait_and_unverified_allowance(self):
         policy = dict(POLICY, probe_muse=True)
         for observation in ({"status": "wait", "reason": "five_hour", "recheck_at": NOW + 60},
-                            {"status": "hold", "reason": "quota_read_unavailable"}):
+                            {"status": "hold", "reason": "quota_read_unavailable"},
+                            {"status": "hold", "reason": "unknown_quota", "source": "muse_cli"}):
             with self.subTest(observation=observation), tempfile.TemporaryDirectory() as state, \
                     patch.object(live, "observe", return_value=observation), patch.object(live, "turn") as turn:
                 result = live.run(state, "task", "checkpoint", policy, "muse", "start")

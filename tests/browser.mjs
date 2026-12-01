@@ -1,3 +1,4 @@
+import {defaultSettings, models, triggers} from "../worker/settings.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
@@ -10,6 +11,7 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.DELIVERY_PLAYWRIGHT || "playwright");
 const url = new URL("../panel/index.html", import.meta.url);
+const controllerUrl = url.href + "?controller";
 const output = new URL("../.artifacts/screenshots/", import.meta.url);
 await mkdir(output, {recursive:true});
 const chrome = await chromium.launch({
@@ -56,12 +58,19 @@ async function killWatchdog(process) {
 try {
   const localQuota = await chrome.newContext({viewport:{width:360,height:870}, colorScheme:"dark"});
   const livePanel = await localQuota.newPage();
-  await livePanel.addInitScript(() => {
+  await livePanel.addInitScript(({defaultSettings, models, triggers}) => {
+    let settings = JSON.parse(localStorage.getItem("test-rules")) ?? defaultSettings;
     let requests = 0;
-    let route = {mode:"off", message:"Choose the work to route on this Mac."};
+    let route = {mode:"off", message:"Choose a ready task to enable routing."};
     window.routeRequests = [];
     window.orca = {plugin:{async request(name, input) {
       const now = Date.now();
+      if (name === "route.settings") return {settings, presets:settings.name === "Default" ? [settings] : [defaultSettings,settings], models, triggers};
+      if (name === "route.configure") {
+        settings = {...input, revision:settings.revision + 1};
+        localStorage.setItem("test-rules", JSON.stringify(settings));
+        return {settings, presets:settings.name === "Default" ? [settings] : [defaultSettings,settings], models, triggers};
+      }
       if (name === "route.state") return route;
       if (name === "route.runs") return {runs:[{id:"run_one", title:"Release work"}]};
       if (name === "route.tasks") return {tasks:[{id:"task_one", title:"Verify release package"}]};
@@ -87,16 +96,46 @@ try {
         {provider:"claude", status:"ok", observedAt:now-3600_000, windows:{weekly:{usedPercent:50}}},
         {provider:"muse", status:"unavailable", observedAt:now, windows:{}}];
     }}};
-  });
+  }, {defaultSettings, models, triggers});
   await livePanel.goto(url.href);
-  await livePanel.getByText("Showing 2 local dispatches", {exact:false}).waitFor();
-  assert.equal(await livePanel.getByText("POS release verification", {exact:true}).count(), 0);
-  await livePanel.screenshot({path:fileURLToPath(new URL("overview-this-mac-360-dark.png",output)),fullPage:true});
-  await livePanel.getByRole("button", {name:"View worker history"}).click();
+  const capture = name => livePanel.screenshot({path:fileURLToPath(new URL("live-"+name+".png",output)),fullPage:true});
+  const nav = name => livePanel.getByRole("navigation", {name:"Task controls"}).getByRole("button", {
+    name:{Routing:"Worker rules", Tasks:"Dispatch", Providers:"Provider usage", History:"Task history"}[name],
+    exact:true,
+  }).click();
+  const section = name => livePanel.getByLabel("Section", {exact:true}).selectOption(name);
+  await section("Tasks");
+  assert.equal(await livePanel.getByRole("heading", {level:1, name:"Delivery Control"}).count(), 1);
+  await livePanel.getByLabel("Orca run").waitFor();
+  await nav("Routing");
+  await livePanel.getByLabel("Start a worker when").waitFor();
+  assert.equal(await livePanel.getByRole("button",{name:/^(This Mac|Preview)$/}).count(),0);
+  await capture("routing");
+  await livePanel.getByRole("button",{name:"New preset"}).click();
+  await capture("new-preset");
+  await livePanel.getByLabel("Preset name").fill("Code review");
+  await livePanel.getByRole("button",{name:"Create draft"}).click();
+  await section("Overview");
+  await section("Tasks");
+  await livePanel.getByLabel("Start a worker when").selectOption("claude");
+  await livePanel.getByLabel("Enable Codex").check();
+  await livePanel.getByRole("button",{name:"Move Codex up"}).click();
+  await livePanel.getByLabel("Codex model").selectOption("gpt-6.2-sol");
+  await capture("edited");
+  await livePanel.getByRole("button",{name:"Save rules"}).click();
+  await livePanel.getByText("Settings saved.").waitFor();
+  await capture("saved");
+  await livePanel.reload();
+  await section("Tasks");
+  await nav("Routing");
+  await livePanel.getByLabel("Codex model").waitFor();
+  assert.equal(await livePanel.getByLabel("Codex model").inputValue(),"gpt-6.2-sol");
+  assert.equal(await livePanel.locator(".workers li").first().getByRole("checkbox").getAttribute("aria-label"),"Enable Codex");
+  await nav("History");
   await livePanel.getByRole("heading", {name:"Muse",exact:true}).waitFor();
   assert.equal(await livePanel.locator("main article").count(), 2);
   await livePanel.screenshot({path:fileURLToPath(new URL("history-this-mac-360-dark.png",output)),fullPage:true});
-  await livePanel.getByRole("navigation").getByRole("button", {name:"Providers",exact:true}).click();
+  await nav("Providers");
   await livePanel.getByText("83% used", {exact:true}).waitFor();
   await livePanel.getByText("Stale", {exact:true}).waitFor();
   assert.equal(await livePanel.getByText("50% used", {exact:true}).count(), 0);
@@ -109,38 +148,58 @@ try {
   await livePanel.getByText("Couldn’t read Orca’s account tracker.", {exact:false}).waitFor();
   assert.equal(await livePanel.evaluate(() => document.activeElement.id), "refresh-quota");
   assert.equal(await livePanel.getByText("83% used", {exact:true}).count(), 0);
-  await livePanel.getByRole("button", {name:"Preview",exact:true}).click();
-  await livePanel.getByText("Fixture data", {exact:true}).waitFor();
-  await livePanel.getByRole("navigation").getByRole("button", {name:"Overview",exact:true}).click();
-  await livePanel.getByRole("heading", {name:"POS release verification",exact:true}).waitFor();
-  await livePanel.getByRole("button", {name:"This Mac",exact:true}).click();
-  await livePanel.getByText("Showing 2 local dispatches", {exact:false}).waitFor();
-  assert.equal(await livePanel.getByText("POS release verification", {exact:true}).count(), 0);
-  await livePanel.getByRole("button", {name:"Set up failover"}).click();
+  await capture("provider-error");
+  await nav("Tasks");
+  await livePanel.getByLabel("Orca run").waitFor();
+  await capture("tasks");
   await livePanel.getByLabel("Orca run").selectOption("run_one");
   await livePanel.getByLabel("Ready task").selectOption("task_one");
   await livePanel.getByLabel("Local worktree path").fill("/work trees/release");
   await livePanel.getByRole("button", {name:"Enable automatic failover"}).click();
+  await capture("arm-confirm");
   await livePanel.getByRole("dialog").getByRole("button", {name:"Enable failover",exact:true}).click();
   await livePanel.getByText("Automatic failover is enabled.", {exact:true}).waitFor();
   await livePanel.screenshot({path:fileURLToPath(new URL("failover-armed-360-dark.png",output)),fullPage:true});
   await livePanel.getByRole("button", {name:"Pause failover"}).click();
   await livePanel.getByText("Automatic failover is paused.", {exact:true}).waitFor();
-  await livePanel.getByRole("button", {name:"Start Muse now"}).click();
+  await capture("paused");
+  await livePanel.getByRole("button", {name:"Start worker now"}).click();
   await livePanel.screenshot({path:fileURLToPath(new URL("failover-confirm-360-dark.png",output)),fullPage:true});
   await livePanel.getByRole("dialog").getByRole("button", {name:"Start worker",exact:true}).click();
   await livePanel.getByText("ctx_test", {exact:true}).waitFor();
-  assert.equal(await livePanel.getByRole("button", {name:"Start Muse now"}).isDisabled(), true);
+  assert.equal(await livePanel.getByRole("button", {name:"Start worker now"}).isDisabled(), true);
   assert.deepEqual(await livePanel.evaluate(() => window.routeRequests), [
-    ["route.arm", {run:"run_one", task:"task_one", worktree:"/work trees/release"}],
-    ["route.start", {run:"run_one", task:"task_one", worktree:"/work trees/release"}]
+    ["route.arm", {run:"run_one", task:"task_one", worktree:"/work trees/release",revision:1}],
+    ["route.start", {run:"run_one", task:"task_one", worktree:"/work trees/release",revision:1}]
   ]);
   assert.equal(await livePanel.getByText("Local drafts", {exact:true}).count(), 0);
   assert.equal(await livePanel.getByText("Read only", {exact:true}).count(), 0);
   assert.equal(await livePanel.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await livePanel.screenshot({path:fileURLToPath(new URL("failover-started-360-dark.png",output)),fullPage:true});
+  for (const width of [375,768,1280]) {
+    for (const theme of ["light","dark"]) {
+      await livePanel.setViewportSize({width,height:870});
+      await livePanel.emulateMedia({colorScheme:theme});
+      await livePanel.reload();
+      await section("Tasks");
+      for (const tab of ["Routing","Tasks","Providers","History"]) {
+        await nav(tab);
+        if (tab === "Routing") await livePanel.getByLabel("Start a worker when").waitFor();
+        if (tab === "Tasks") await livePanel.locator("#route-run option[value=run_one]").waitFor({state:"attached"});
+        if (tab === "Providers") await livePanel.getByText("83% used").waitFor();
+        if (tab === "History") await livePanel.locator("article").first().waitFor();
+        assert.ok(await livePanel.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        await capture(tab.toLowerCase()+"-"+width+"-"+theme);
+      }
+    }
+  }
+  const disconnected = await chrome.newPage({viewport:{width:375,height:812}});
+  await disconnected.goto(url.href);
+  await disconnected.getByText("Open Delivery Control in Orca.",{exact:true}).waitFor();
+  await disconnected.screenshot({path:fileURLToPath(new URL("live-disconnected.png",output)),fullPage:true});
+  await disconnected.close();
   await localQuota.close();
-  console.log("Host bridge", "live activity, quota, explicit preview, arm, pause, confirmed single-worker launch");
+  console.log("Host bridge", "editable routing, saved model order, dispatch, quota, history and disconnected states");
 
   for (const width of [360, 500, 768, 1280]) {
     for (const colorScheme of ["light", "dark"]) {
@@ -150,7 +209,7 @@ try {
       const network = [];
       page.on("pageerror", error => errors.push(error.message));
       page.on("request", request => { if (/^https?:/.test(request.url())) network.push(request.url()); });
-      await page.goto(url.href);
+      await page.goto(controllerUrl);
       await page.getByRole("heading", {name:"Delivery Control"}).waitFor();
       for (const name of names) {
         const tab = page.getByRole("navigation").getByRole("button", {name});
@@ -193,7 +252,7 @@ try {
   ]) {
     const local = await chrome.newContext({locale:"en-GB", timezoneId});
     const panel = await local.newPage();
-    await panel.goto(url.href);
+    await panel.goto(controllerUrl);
     await panel.getByRole("button", {name:"Import status", exact:true}).click();
     await panel.getByLabel("Snapshot JSON").fill(JSON.stringify(snapshot));
     await panel.getByRole("button", {name:"Read snapshot"}).click();
@@ -210,7 +269,7 @@ try {
 
   const context = await chrome.newContext({ viewport:{width:360,height:800} });
   const page = await context.newPage();
-  await page.goto(url.href);
+  await page.goto(controllerUrl);
   await page.getByRole("button", {name:"Failover", exact:true}).click();
   let rank = page.locator(".rank .model");
   assert.equal(await rank.first().textContent(), "Astra 6.2");
@@ -237,7 +296,7 @@ try {
   await page.getByRole("button", {name:"Save draft", exact:true}).click();
   await page.getByRole("status").getByText("Policy draft saved locally.").waitFor();
   const stale = await context.newPage();
-  await stale.goto(url.href);
+  await stale.goto(controllerUrl);
   await stale.getByRole("button", {name:"Failover", exact:true}).click();
   await stale.getByText("Saved locally", {exact:false}).waitFor();
   await page.reload();
@@ -292,7 +351,7 @@ try {
     assert.equal(watchdog.signalCode, null);
     await killWatchdog(watchdog);
     const reopened = await context.newPage();
-    await reopened.goto(url.href);
+    await reopened.goto(controllerUrl);
     await reopened.getByText(observed, {exact:true}).waitFor({timeout:3000});
     await reopened.getByText("Waiting external", {exact:true}).waitFor();
     await reopened.getByRole("button", {name:"Failover",exact:true}).click();
@@ -314,7 +373,7 @@ try {
     const panel = await presetContext.newPage();
     const errors = [];
     panel.on("pageerror", e => errors.push(e.message));
-    await panel.goto(url.href);
+    await panel.goto(controllerUrl);
     async function importStatus(data) {
       await panel.getByRole("navigation").getByRole("button", {name:"Overview",exact:true}).click();
       await panel.getByRole("button", {name:"Import status",exact:true}).click();

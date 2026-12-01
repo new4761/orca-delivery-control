@@ -8,7 +8,7 @@ import tempfile
 import time
 
 from . import __version__, muse, orca_source
-from .policy import canonical, digest
+from .policy import canonical, digest, finite
 from .stdio import connect
 from .store import Hold, Store
 
@@ -21,7 +21,7 @@ CODEX_EFFORT = "high"
 
 def subscription_env():
     env = os.environ.copy()
-    for key in ("OPENAI_API_KEY", "OPENAI_BASE_URL", "CODEX_API_KEY", "META_API_KEY", "MUSE_API_KEY"):
+    for key in ("OPENAI_API_KEY", "OPENAI_BASE_URL", "CODEX_API_KEY", "META_API_KEY", "MUSE_API_KEY", "MODEL_API_KEY"):
         env.pop(key, None)
     return env
 
@@ -52,7 +52,7 @@ def quota_decision(windows, allowed, policy, now):
     for row in windows:
         duration, percent, reset = (row.get(key) for key in ("minutes", "used", "reset"))
         name = WINDOWS.get(duration)
-        if (name is None or name in observed or type(percent) is not int
+        if (name is None or name in observed or not finite(percent)
                 or percent < 0 or type(reset) is not int or reset <= now):
             return {"status": "hold", "reason": "unknown_quota"}
         observed[name] = {"used_percent": percent, "reset_at": reset}
@@ -83,22 +83,30 @@ def codex_quota(body, policy, now):
     return quota_decision(windows, allowed, policy, now)
 
 
-def tracked_muse_quota(pool, policy, now):
-    if not isinstance(pool, dict) or pool.get("provider") != "muse":
+def muse_cli_quota(payload, policy, now):
+    if (not isinstance(payload, dict) or type(payload.get("schemaVersion")) is not int
+            or payload["schemaVersion"] != 1 or "allowance" not in payload):
         return {"status": "hold", "reason": "quota_read_unavailable"}
-    updated = pool.get("updatedAt")
-    if (pool.get("status") != "ok" or type(updated) is not int
-            or not 0 <= now - updated / 1000 <= 300
-            or (pool.get("usageMetadata") or {}).get("source") != "cli"):
+    allowance = payload["allowance"]
+    if allowance is None and payload.get("reason") == "server_sent_no_usage":
+        return {"status": "hold", "reason": "server_sent_no_usage"}
+    if not isinstance(allowance, dict) or payload.get("reason") is not None:
+        return {"status": "hold", "reason": "unknown_quota"}
+    updated = allowance.get("asOfMs")
+    if type(updated) is not int or not 0 <= now - updated / 1000 <= 300:
         return {"status": "hold", "reason": "unknown_quota"}
     windows = []
-    for key, minutes in (("session", 300), ("weekly", 10080)):
-        row = pool.get(key)
-        if not isinstance(row, dict) or row.get("windowMinutes") != minutes:
+    for key, minutes in (("window", 300), ("weekly", 10080)):
+        row = allowance.get(key)
+        if row is None:
             continue
-        reset = row.get("resetsAt")
-        windows.append({"minutes": minutes, "used": row.get("usedPercent"),
-                        "reset": (reset + 999) // 1000 if type(reset) is int else None})
+        # Schema v1 identifies the windows by name and may omit the duration.
+        if not isinstance(row, dict) or row.get("windowDurationMins", minutes) != minutes:
+            return {"status": "hold", "reason": "unknown_quota"}
+        reset, used = row.get("resetsAtMs"), row.get("usedPercent")
+        if type(reset) is not int or reset <= now * 1000 or not finite(used) or not 0 <= used <= 100:
+            return {"status": "hold", "reason": "unknown_quota"}
+        windows.append({"minutes": minutes, "used": used, "reset": (reset + 999) // 1000})
     # A partial snapshot can establish exhaustion but not included capacity.
     return quota_decision(windows, len(windows) == len(WINDOWS), policy, now)
 
@@ -130,11 +138,8 @@ def observe(provider, cwd, policy):
     try:
         if provider == "codex":
             return dict(codex_observation(cwd, policy), source="codex_app_server")
-        # Account listing is host-local; the CLI rejects --environment for it.
-        raw = subprocess.run(["orca", "account", "list", "--json"], env=subscription_env(),
-                             capture_output=True, text=True, timeout=12, check=True)
-        pools = json.loads(raw.stdout)["result"]["rateLimits"]
-        return dict(tracked_muse_quota(pools["muse"], policy, time.time()), source="orca_account_tracker")
+        payload = muse.read_allowance(cwd, subscription_env())
+        return dict(muse_cli_quota(payload, policy, time.time()), source="muse_cli")
     except (OSError, ValueError, TimeoutError, Hold, subprocess.SubprocessError, KeyError, TypeError,
             AttributeError):
         return {"status": "hold", "reason": "quota_read_unavailable"}
@@ -185,23 +190,25 @@ def decide_route(current, reason, quota, *, single_worker=False):
             return None
         observed = quota(current)
         return current if observed["status"] == "ready" and reason != "quota_denied" else None
-    if current == "muse" and reason in ("context_exhausted", "safe_boundary"):
+    alternate = "muse" if current == "codex" else "codex"
+    if reason == "context_exhausted":
+        return alternate if quota(alternate)["status"] == "ready" else None
+    if current == "muse" and reason == "safe_boundary":
         if quota("codex")["status"] == "ready":
             return "codex"
-        if reason == "safe_boundary" and quota("muse")["status"] == "ready":
+        if quota("muse")["status"] == "ready":
             return "muse"
         return None
     status = quota(current)["status"]
     if status == "ready" and reason != "quota_denied":
         return current
     if status == "failover":
-        alternate = "muse" if current == "codex" else "codex"
         return alternate if quota(alternate)["status"] == "ready" else None
     return None
 
 
-def muse_tracker_unknown(observation):
-    return observation == {"status": "hold", "reason": "unknown_quota", "source": "orca_account_tracker"}
+def muse_allowance_missing(observation):
+    return observation == {"status": "hold", "reason": "server_sent_no_usage", "source": "muse_cli"}
 
 
 def watch(run_once, seconds):
@@ -300,7 +307,9 @@ def run(directory, task=None, checkpoint=None, policy=None, current=None, reason
             return observations[provider]
 
         def waiting():
-            waiting_on = "codex" if not single_worker and current == "muse" and reason == "context_exhausted" else current
+            waiting_on = current
+            if not single_worker and reason == "context_exhausted":
+                waiting_on = "muse" if current == "codex" else "codex"
             quota_reset = observations.get(waiting_on, {}).get("recheck_at")
             resets = [value for value in (quota_reset, retry_at) if value is not None]
             reset = max(resets, default=None)
@@ -313,14 +322,14 @@ def run(directory, task=None, checkpoint=None, policy=None, current=None, reason
             observed = quota(current)
             probe_retry = (muse_probe and current == "muse" and attempts == ["muse"]
                            and failures[-1:] == [{"provider": "muse", "reason": "quota_denied"}]
-                           and muse_tracker_unknown(observed))
+                           and muse_allowance_missing(observed))
             if observed["status"] == "ready" or probe_retry:
                 reason = "quota_reset"
                 blocked.discard(current)
                 retry_at = None
         selected = decide_route(current, reason, quota, single_worker=single_worker)
         if probe_retry or (muse_probe and reason == "start" and not attempts
-                           and muse_tracker_unknown(observations.get(current))):
+                           and muse_allowance_missing(observations.get(current))):
             selected = "muse"
         if selected is None:
             return waiting()
