@@ -2,8 +2,8 @@
 
 feedback.classList.add("session-feedback");
 const pages = ["Overview", "Tasks", "Workflows", "Routing presets", "Providers & models", "Sessions", "History"];
-const primaryTabs = [["Overview", "Overview"], ["Sessions", "Sessions"], ["Routing presets", "Presets"]];
-let page = pages[0], state, editor, busy = false, historyFilter = "", discovery = null;
+const primaryTabs = ["Providers", "Presets", "Workflows", "Workers"];
+let page = "Providers", state, editor, busy = false, historyFilter = "", discovery = null;
 let sessionSearch = "", sessionFilter = "all", selectedSession = "";
 const bridge = window.orca?.plugin;
 const taskContainer = el("div", "task-views");
@@ -441,8 +441,8 @@ function assignment() {
       target(workflow?.mode === "leader_worker" ? "Leader worktree ID" : "Worktree ID", "worktree")),
     workflow?.mode === "leader_worker" && el("div", "session-fields", target("Worker task ID", "workerTask"),
       target("Worker worktree ID", "workerWorktree"))],
-  () => execute("assign", () => ({ ...value, id: value.id ?? slug(value.label), fixture: true, native: true }),
-    "Session configured.", true), "Assign workflow");
+  () => execute("assign", () => ({ ...value, id: value.id ?? slug(value.label), fixture: true }),
+    "Fixture session configured.", true), "Assign workflow");
 }
 function observation() {
   const dep = editor.value;
@@ -672,45 +672,3 @@ function region() {
     "Routing presets": () => versionsPage("route"), "Providers & models": providers,
     Sessions: () => sessionList(false), History: history })[page]();
 }
-
-function render() {
-  const nav = select(pages.map(page => [page, page]), page, selected => {
-    page = selected; editor = null; status("");
-    render();
-    if (page === "Tasks") {
-      taskViews ??= createTaskViews(taskContent, taskFeedback);
-      taskViews.show();
-    }
-    document.getElementById("session-navigation")?.focus();
-  });
-  nav.id = "session-navigation";
-  const mark = el("span", "mark", "⇄");
-  mark.setAttribute("aria-hidden", "true");
-  const tabs = el("nav", "dc-tabs", primaryTabs.map(([target, text]) => {
-    const tab = button(text, () => { page = target; editor = null; status(""); render();
-      if (page === "Tasks") { taskViews ??= createTaskViews(taskContent, taskFeedback); taskViews.show(); } });
-    if (page === target) tab.setAttribute("aria-current", "page");
-    return tab;
-  }));
-  tabs.setAttribute("aria-label", "Main navigation");
-  const content = el("main", "session-content", region());
-  const firstTitle = content.querySelector("h2");
-  if (firstTitle) firstTitle.tabIndex = -1;
-  app.replaceChildren(el("header", "session-header", el("div", "brand", mark, el("h1", "", "Delivery Control")),
-    tabs, el("nav", "session-nav", field("Section", nav))), content);
-  feedback.hidden = page === "Tasks";
-}
-render();
-async function connect() {
-  try {
-    state = await request("read");
-    discovery = await request("discovery").catch(() => null);
-    if (page !== "Tasks") render();
-    status("");
-  }
-  catch (error) {
-    status(error.message, true);
-    feedback.append(button("Retry connection", connect));
-  }
-}
-if (bridge) void connect();
