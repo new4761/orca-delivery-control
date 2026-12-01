@@ -156,6 +156,11 @@ was the read-only Codex weekly exhaustion above (no turn consumed).
 - Rollback: revert the watchdog-scoped files (below); enrollments without
   `failback`/`handoff_budget` keep working (old default behaviour =
   downward-only Bot routing, no budget).
-- Deployment: **none performed**. Installed plugin remains 0.10.2.
-  A local commit on a `watchdog/` branch records the work; push, packaging,
-  and install/update still require separate owner approval.
+- Deployment: release **0.10.3** packaged under
+  `.artifacts/releases/0.10.3/` (zip SHA-256
+  `33537c56…e38dd98`, HEAD `c880385`) and installed with owner approval
+  ("finish all and make new release"): `local.delivery-control 0.10.3
+  running`, `needsReconsent: false`, capabilities `storage:own` +
+  `agent:read`. Installed panel screenshot verified live (Supervisor
+  connected; Codex weekly 100% Limited; Muse available). Push to any
+  remote was **not** performed and still requires separate approval.
