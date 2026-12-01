@@ -218,6 +218,10 @@ function openRoute(route, duplicate) {
   routeDetail = {value, previous:duplicate ? 0 : route?.revision ?? 0, node:null, check:false};
   renderFocus();
 }
+function workflowsHome() {
+  if (!state) return empty("Workflows unavailable", "Connect to the plugin's configuration store.");
+  return versionsPage("workflow");
+}
 function presHome() {
   if (routeDetail) return routeEdit();
   if (editor?.kind === "archive") return region();
@@ -476,6 +480,7 @@ function render() {
   let body;
   if (page==="Providers") body=providersHome();
   else if(page==="Presets") body=presHome();
+  else if(page==="Workflows") body=workflowsHome();
   else if(page==="Workers") body=workersHome();
   else {
     const legacy=state?.adapterKind==="fixture" ? pages : ["Providers & models","Workflows","Routing presets","History"];
