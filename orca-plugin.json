@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "delivery-control",
   "name": "Delivery Control",
-  "version": "0.8.0",
+  "version": "0.10.1",
   "description": "Configure versioned routing and role assignments for Delivery Control.",
   "engines": {
     "orca": ">=1.4.281"
@@ -11,6 +11,11 @@
   "main": "worker/quota.mjs",
   "pluginApi": 1,
   "contributes": {
+    "events": [
+      {
+        "on": "agent.status.changed"
+      }
+    ],
     "panels": [
       {
         "id": "delivery-control",
@@ -22,16 +27,19 @@
     ],
     "statusBarItems": [
       {
-        "id": "delivery-failover",
-        "text": "Delivery failover",
+        "id": "delivery-supervisor",
+        "text": "Delivery supervisor",
         "icon": "activity",
-        "tooltip": "Local single-worker failover"
+        "tooltip": "Enrolled Bot worker supervision"
       }
     ]
   },
   "capabilities": [
     {
       "kind": "storage:own"
+    },
+    {
+      "kind": "agent:read"
     }
   ]
 }

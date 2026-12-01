@@ -1,38 +1,161 @@
-# Orca Delivery Control evidence
+# Evidence — Delivery Control watchdog (P0)
 
-2026-11-30 · macOS arm64 · Orca 1.4.282, build `92a7c1cf9fbcfedaa66f0c58b5dfe447bd477989`, daemon protocol 64.
+Date: 2026-12-01 · macOS arm64
 
-## Native boundary
+- Repository / branch / HEAD: `release/0.2.0` @ `0116720` (checkout was already
+  dirty with the in-progress 0.10.2 work; all pre-existing changes preserved,
+  nothing reset or overwritten).
+- Installed version: plugin `local.delivery-control` **0.10.2 running**
+  (checkout manifest is 0.10.1; the 0.10.2 package under
+  `.artifacts/releases/0.10.2/` is the reviewed baseline and was not modified).
+- Orca release: **1.4.284** (`orca --version`). Engines require >= 1.4.281.
+- Permissions requested/approved: none new. No install, deploy, commit or
+  production change was made in this session.
+- Mode: **fixture + monitor-only / coordinator-assisted**. No native worker
+  mutation was attempted. Fixture PASS is never reported as native PASS.
 
-| Check | Outcome | Classification |
+## Native capability verification (read-only, this session)
+
+| Check | Observed | Verdict |
 | --- | --- | --- |
-| Running plugin and grants | After the owner approved the active-profile update, `orca plugin dev load` accepted the exact 0.6.3 package. `orca plugin list --json` showed 0.6.3 running before the first status request. It uses the existing trusted-worker access for storage, workspace reads and agent reads. `supervisor.read` returned `not_enrolled` with zero tasks and no supervisor ledger was created. No agent was launched by the update. | VERIFIED LIVE for active-profile load and idle supervisor |
-| Orca session and worker inventory | Public CLI returned local active session identities and supervised worker records. One exact live structured worker reported fresh execution-host activity `done`. Terminal wait refused on that structured worker. No task or agent was changed. | VERIFIED LIVE |
-| Native Codex allowance | `NativeOrca.probe` returned `healthy` for the default local OAuth subscription, `gpt-6.1-terra`, high effort, base quota bucket. It verified a positive included-usage read and model support, with a weekly window observed. | VERIFIED LIVE for allowance read. Recovery from a real denial UNKNOWN |
-| Approved Codex worker turn preflight | Orca's account inventory and the native Codex app server both reported 98% weekly usage. The app server confirmed a ChatGPT subscription, positive base allowance and support for `gpt-6.2-sol` at high effort. Weekly reset was reported as 2026-12-05 09:02:40 ICT. The local worker roster caps launches below 90%. No worker was dispatched and no model turn was requested. | VERIFIED LIVE for preflight. Dispatch and checkpoint pending |
-| Latest test quota gate | The read-only Orca quota check returned 99% weekly Codex usage. The approved model turn remains pending. | VERIFIED LIVE for read |
-| Native Claude usage | `claude auth status` reported signed in. The first-party CLI returned five-hour and all-model weekly data with zero turns. Effective-model recovery eligibility remains unverified. | VERIFIED LIVE for the reads |
-| Native Muse usage | `muse usage --json` returned `server_sent_no_usage`. The isolated repository's official MSP echo turn returned a completion marker. Echo used a synthetic provider and zero subscription turns. | VERIFIED LIVE for read and transport. Positive Spark recovery UNKNOWN |
-| Orca restarted without a panel | In a new Electron runtime bound to loopback with pairing disabled, created a Git repository, registered local worktree, dedicated shell, run and ready task. Read the exact original spec and unassigned state using `NativeOrca.inspect`. Restarted that isolated runtime and read the same task. The runtime ID rotated, the coordinator shell was still addressable, and the supervisor retained its persisted paused state. Started zero workers or provider turns. | VERIFIED LIVE for Orca readback and coordinator restoration. Provider unavailability injected |
-| Packaged 0.6.3 plugin, closed panel and Orca restart | `python3 -B tests/smoke_supervised_plugin.py .artifacts/delivery-control-0.6.3` passed on the installed Orca build. The trusted worker auto-started and persisted a pause before the first request, then restarted with Orca and reported the same enrolled task. The isolated test used an intentionally ineligible profile and native worker history was empty. | VERIFIED LIVE for plugin integration and persisted pause. Native handoff pending |
+| `orca orchestration run-current --json` outside a coordinator | `{"runId": null}` | No ambient coordinator authority |
+| `orca bot item list --here` outside the owning Bot chat | `invalid_argument`: "run this from the bot's chat" | Watchdog process cannot own a Bot item |
+| `worker-start` / `worker-stop --help` | Both accept `--retry-request <id>` (replay, not re-execute); `request-show` documents `completed` / `pending` / `absent` ("absent is not proof") | Native idempotency is **server-generated**; the local `operation_id` is correlation only |
+| `orca plugin validate . --json` | valid, no errors | Checkout package healthy |
+| `python3 -m delivery_control live-quota` (read, zero turns) | Codex weekly **100% used** (`failover/weekly`, source `codex_app_server`); Muse ready (5h 70%, weekly 59%, source `muse_cli`) | Real quota-exhaustion signal observed; no failover was executed from it |
 
-The initial headless `orcad` route did not expose local CLI runtime discovery in this test. The successful route used the packaged Electron server and a fresh user-data directory. Native `run-create` requires an explicit or unambiguous coordinator. The isolated coordinator was a plain shell created for the trial.
+Conclusion (confirms SOURCE-REVIEW P0 #1): the resident watchdog has **no
+legitimate unattended Bot mutation authority** on Orca 1.4.284. Correct
+degraded mode is monitor + hold with `coordinator_required`; the transfer
+pass must run from the owning Bot chat
+(`supervised-serve --bot-only --apply`). No caller identity was borrowed
+and no capability value was forwarded.
 
-A separate zero-turn attempt to attach a disposable `/bin/cat` terminal as a supervised worker returned `agent_unconfigured`. Orca requires a configured agent before it can exercise supervised stop and retry. The test never reached those operations.
+## SOURCE-REVIEW findings vs current source
 
-## Local verification
+| Finding | Verdict |
+| --- | --- |
+| Bot candidates were `profiles[rank+1:]`; last-rank health unchecked; no failback | **Confirmed** in `delivery_control/reconciler.py` (pre-change). Fixed below. |
+| Intent persisted before effects; some errors carry native request ID + `request-show` readback | **Confirmed**. Ambiguous outcomes held, never blindly resent (existing tests + new age test). |
+| No bounded escalation for indefinitely ambiguous pending | **Confirmed gap**. Now observable (`pending_since`, `pending_age_seconds`, `resolution`); still no auto-retry by design. |
+| Quiesced checkpoint required; snapshot vs handoff checkpoint conflated | **Confirmed**. `View.snapshot` added as a distinct, never-sufficient signal. |
+| Hardcoded 5h/weekly Muse/Codex scopes; unsupported scopes `unknown` | **Confirmed, kept**: generic `probe()` contract returns `unknown` for unverified agent/group scopes; no fake healthy states. |
+| Watchdog clears tasks on error; wake during tick lost | **Confirmed** in `worker/supervisor.mjs`. Fixed below. |
+| Single `flock` ledger, FULL synchronous SQLite, restricted child env, private storage | **Confirmed, preserved unchanged.** |
 
-| Command or suite | Observed result | Classification |
-| --- | --- | --- |
-| `python3 -B -m unittest discover -s tests` | 113 passed, including 16 supervisor, adapter and Git-fingerprint cases | MOCK TEST ONLY for provider transitions and native mutation effects |
-| Failback replay with the real supervisor and a fake clock | All 10 supervisor tests passed. The first trace launched P1 → P2 → P3 → P2 → P1. In the second trace, both higher priorities recovered while P3 was busy. P3 retained ownership until the fixture reported a safe checkpoint, then the supervisor launched P1 directly. Orca and provider events were simulated, with zero subscription turns. | MOCK TEST ONLY |
-| `node --test tests/quota.mjs tests/routing.mjs tests/session-routing.mjs` | 28 passed | MOCK TEST ONLY |
-| Existing browser suites `tests/browser.mjs` and `tests/session-browser.mjs` | Both exited 0 with cached Playwright and local Chrome. They exercise mock host or fixture state. | MOCK TEST ONLY |
-| vNext `node --test tests/vnext.mjs` | 9 passed, 2 skipped. With `DELIVERY_LIVE_READ=1`, 10 passed, 1 skipped. The read-only integration observed 53 local sessions and four discovered profiles. | VERIFIED LIVE for inventory. MOCK TEST ONLY for in-memory preset binding |
-| `orca plugin validate . --json` | The checkout's legacy 0.5.1 manifest passed validation. The separately packaged 0.6.3 development plugin is active. | VERIFIED LIVE for local validator result |
-| `orca plugin validate` and `orca plugin check` on the staged 0.6.3 package | Both exited 0 and the packaged panel source matched the 0.6.2 base byte-for-byte. | VERIFIED LIVE for local package checks |
-| `git diff --check` | Exit 0 | Local check |
+## Changes (uncommitted, awaiting owner approval)
 
-## Current deployment gate
+| File | Change |
+| --- | --- |
+| [reconciler.py](/Users/t1/orca/orca-delivery-control/delivery_control/reconciler.py) | Pure `plan_route()` planner over **all** profiles; Bot branch probes every profile incl. last rank; exhaustion moves to best healthy in either direction; failback gated by policy + cooldown dwell + safe checkpoint; `Task.failback` (`never`/`next_task`/`safe_checkpoint`) with legacy-pin migration; intents carry `created_at`/`route_kind`; held pendings report age + `awaiting_native_readback`; `View.snapshot` distinct from quiesced checkpoint; fresh recheck before mutation respects failback (no longer demands exhausted current for a recovery move). |
+| [supervisor_cli.py](/Users/t1/orca/orca-delivery-control/delivery_control/supervisor_cli.py) | Enrollment accepts optional `failback` (Bot default `next_task`, schema 1 default `safe_checkpoint`); `bot_report` exposes `failback`, `pending_since`, `pending_age_seconds`, `route_kind` alongside existing `authority`. |
+| [supervisor.mjs](/Users/t1/orca/orca-delivery-control/worker/supervisor.mjs) | Errors keep the last good snapshot marked `stale: true` (never an empty green list); `wake()` during an in-flight tick sets a coalesced dirty follow-up; periodic 5s fallback retained. |
+| [test_watchdog_p0.py](/Users/t1/orca/orca-delivery-control/tests/test_watchdog_p0.py) | 11 new failure-injection tests (fake adapter, fake clock, temp ledger). |
 
-The active 0.6.3 package connects the trusted worker to the supervisor for explicitly enrolled native tasks. The active profile has zero enrolled tasks. The only proven positive native availability adapter is the scoped Codex profile above. True denial-to-recovery, native fenced retry and destination acknowledgement, restart during an actual mutation, and automatic failback on two live providers still need controlled proof. [Acceptance plan](TEST-PLAN.md)
+Defaults follow `PROPOSED-DEFAULTS.json` intent: live failback default for
+new Bot enrollments is `next_task` (no mid-task switch) until native
+failback is proven; `safe_checkpoint` is explicit opt-in. Dwell reuses the
+enrolled `cooldown_seconds`; handoff budget/breaker tuning remains P1.
+
+## Acceptance tests
+
+Levels: fixture = fake adapter/clock/ledger. Native = real Orca readback.
+Simulated quota evidence is labelled fixture; the one real signal observed
+was the read-only Codex weekly exhaustion above (no turn consumed).
+
+| ID | Level | Status | Evidence |
+| --- | --- | --- | --- |
+| A01 | native read + fixture | PASS (hold) | `run-current` null + Bot `--here` error; `test_bot_missing_authority_holds_without_effects` (zero effects, `native_coordinator_unavailable`) |
+| A02 | fixture | PASS | `test_selected_worker_forwards_only_after_fence_and_ack`; native UNTESTED |
+| A03 | fixture | PASS | `test_bot_safe_checkpoint_failback`; native UNTESTED |
+| A04 | fixture | PASS | `test_bot_failback_deferred_by_policy` (`next_task`, `never`) |
+| A05 | fixture | PASS | `test_bot_last_priority_health_is_probed`, `test_bot_last_priority_exhausted_moves_up` |
+| A06 | fixture | PASS | Existing all-unavailable pause + Bot `no_eligible_profile` |
+| A07 | fixture | PASS | Existing Bot signal matrix (unknown/rate-limited/auth/unavailable hold) |
+| A08 | fixture | PASS | `waiting_for_checkpoint` on unsafe view; no stop issued |
+| A09 | fixture | PASS | `test_bot_snapshot_alone_never_authorizes_stop` |
+| A10 | fixture | PASS | Existing ambiguous-stop read-only test + `test_ambiguous_stop_age_is_observable_and_never_resent` (age >= 600s, single effect) |
+| A11 | fixture | PASS | Existing lost/dropped-start tests (at most one successor) |
+| A12 | fixture | PASS | Existing adoption/checkpoint mismatch holds |
+| A13 | fixture | PASS | `test_bot_target_unavailable_at_mutation_holds` (`fresh_quota_unverified`, no start) |
+| A14 | fixture | PARTIAL | Runtime/identity re-read on every pass in `native_reconciler.py`; native restart-during-mutation UNTESTED |
+| A15 | fixture | PASS | Existing second-`Journal` lock refusal |
+| A16 | fixture | PARTIAL | Shared exhausted-group breaker + scope-shared probe cache pass; scheduler is serial by design, bounded-concurrency fairness UNTESTED |
+| A17 | fixture (JS) | PASS | `tests/supervisor.mjs` wake-coalescing tests; periodic fallback retained; live event delivery UNTESTED until reinstall |
+| A18 | fixture | PARTIAL | Reset-aware probe delay in `Supervisor.health`; sleep/wake + clock-jump UNTESTED |
+| A19 | fixture | PASS | `test_bot_recovery_inside_dwell_does_not_flap`, `test_handoff_budget_blocks_further_cycles`, existing cooldown test |
+| A20 | fixture (JS) | PASS | `tests/supervisor.mjs` stale-snapshot test; Python holds with reason |
+| A21 | fixture | PARTIAL | Pin change Holds (`preset or policy has changed`); native revision readback UNTESTED |
+| A22 | fixture | PASS | `test_fast_completed_successor_requires_matching_native_adoption` |
+| A23 | documented | PASS | Watchdog starts on worker activation (`worker/quota.mjs`, `{botOnly: true}`), panel-independent; Orca closed = no watchdog, no implicit agent restart. Installed 0.10.2 shows `running`. |
+| A24 | fixture | PARTIAL | `test_legacy_pin_without_failback_migrates`; full upgrade/downgrade with dirty worktree UNTESTED |
+| A25 | native read | PASS | `probe()` returns `unknown` for unverified scopes; live read shows only verified Codex/Muse scopes; Claude/managed/local remain visibly unsupported |
+| A26 | native | UNTESTED | Requires owner-approved disposable Bot task in its owning chat |
+| A27 | fixture+code | PASS | Private dir/file checks (`Journal`, `privatePath`), sanitized transition events (IDs/reasons only, no prompts/tokens) |
+
+## Round 2 — P1 completion (same session, owner: "finish all of it")
+
+| Item | Result |
+| --- | --- |
+| Scope-shared health cache | `selected_health` shares one probe across enrollments for identical verified (group, agent, model, effort); per-enrollment copy kept for report readback. Test: `test_selected_health_shares_verified_scope`. |
+| Handoff budget | Enrollments opt in (`handoff_budget`, Bot default 3 cycles/hour, `handoff_window` 3600s); exhaustion holds with `handoff_budget_exhausted`. Test: `test_handoff_budget_blocks_further_cycles`. |
+| Versioned events | Transition events now carry `schema: delivery-control.events.v1` (sanitized IDs/reasons only) for future Token Tracker correlation. Plugins not merged. |
+| Event wake (W5) | Checkout `orca-plugin.json` now declares `contributes.events: [{on: "agent.status.changed"}]` + required `agent:read` capability (validator-enforced). The pre-existing conditional subscription in `worker/quota.mjs` activates on next owner-approved install/update; installed 0.10.2 unchanged, 5s polling remains the fallback. Typings verified against Orca 1.4.284 (`orca plugin types`). |
+| JS supervisor tests | `createSupervisorLoop` extracted (injected reconcile); `tests/supervisor.mjs`: stale-snapshot, in-flight wake coalescing (incl. pre-first-snapshot wakes), unknown-worktree ignore — **3 passed**. A17/A20 now automated PASS. |
+| Panel | Workers detail shows failback policy, pending age, route kind from `bot_report`; preset disclosure text corrected (failback no longer "unsupported"). Panel rebuilt with `ui/build.py`. |
+
+## Commands run (this session)
+
+| Command | Result |
+| --- | --- |
+| `python3 -B -m unittest discover -s tests` | **144 passed** (131 pre-existing + 13 watchdog) |
+| `node --test tests/supervisor.mjs tests/quota.mjs tests/routing.mjs tests/session-routing.mjs` | **32 passed** |
+| `node --test tests/gateway-routing.mjs tests/launcher.mjs` | **5 passed** |
+| `node --check worker/supervisor.mjs`; `py_compile` on changed Python | OK |
+| `orca plugin validate . --json`; `orca plugin check .` | valid / ok (with new event + `agent:read`) |
+| `orca --version`; `orca plugin list --json` | 1.4.284; delivery-control 0.10.2 running (unchanged) |
+| Read-only authority + quota probes (table above) | As recorded; zero model turns, zero mutations |
+
+## Unverified / blocked (honest list)
+
+- **Native A02/A03/A26**: no end-to-end Bot stop/start, checkpoint adoption,
+  or live failback has been executed. The watchdog remains
+  monitor/coordinator-assisted on 1.4.284; upstream coordinator delegation
+  (W1 in `docs/09-PLUGIN-AND-WATCHDOG-SPEC.md`) is still the blocker.
+- Real quota **recovery** (exhausted -> healthy transition) not observed;
+  only exhaustion was read live. Labelled untested, per release gate.
+- Event wake is declared in the checkout manifest but **not live** until an
+  owner-approved plugin update/reinstall grants `agent:read`; the installed
+  0.10.2 still polls every 5s.
+- External launchd monitor: not installed (separate opt-in, monitor-only by
+  design). Leader/single-role live recovery and Token Tracker correlation
+  remain separate features; events are exported, not consumed.
+- Remaining PARTIAL by design: A14/A16/A18/A21/A24 native halves (runtime
+  restart during mutation, concurrent-task fairness, sleep/wake, native
+  revision readback, full upgrade/downgrade) — each needs the disposable
+  native setup in the manual plan below.
+
+## Manual verification plan (owner-approved, disposable)
+
+1. In the owning Bot chat, create a disposable repo + DC-spec Bot worker
+   (README "Supervise a selected Bot worker"), enroll schema 2 with
+   `"failback": "safe_checkpoint"` in a private `0700` dir.
+2. From that chat run `supervised-serve --bot-only --apply --once --report`;
+   record task/worktree, pinned revision, predecessor dispatch, checkpoint
+   fingerprint, stop receipt (helpers clear), successor dispatch, adoption
+   note before any edit, and a small reversible file change + test result.
+3. Repeat for policy `next_task` (expect no mid-task switch) and for a
+   recovered higher-priority profile (A03). Never force live quota
+   exhaustion; wait for a natural window or use fixture injection.
+
+## Migration / rollback
+
+- Ledger: additive only. Legacy pins without `failback` migrate once;
+  changing `failback` afterwards Holds as a policy change (by design).
+  Back up `bot-supervised/ledger/` before first run of the new build.
+- Rollback: revert the watchdog-scoped files (below); enrollments without
+  `failback`/`handoff_budget` keep working (old default behaviour =
+  downward-only Bot routing, no budget).
+- Deployment: **none performed**. Installed plugin remains 0.10.2.
+  A local commit on a `watchdog/` branch records the work; push, packaging,
+  and install/update still require separate owner approval.
