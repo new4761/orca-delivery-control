@@ -1,3 +1,4 @@
+import { createSessionRouting } from "../worker/session-routing.mjs";
 import {defaultSettings, models, triggers} from "../worker/settings.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -58,13 +59,15 @@ async function killWatchdog(process) {
 try {
   const localQuota = await chrome.newContext({viewport:{width:360,height:870}, colorScheme:"dark"});
   const livePanel = await localQuota.newPage();
-  await livePanel.addInitScript(({defaultSettings, models, triggers}) => {
+  const legacy = await createSessionRouting({storage:{get: async () => null}}).read();
+  await livePanel.addInitScript(({defaultSettings, models, triggers, legacy}) => {
     let settings = JSON.parse(localStorage.getItem("test-rules")) ?? defaultSettings;
     let requests = 0;
     let route = {mode:"off", message:"Choose a ready task to enable routing."};
     window.routeRequests = [];
     window.orca = {plugin:{async request(name, input) {
       const now = Date.now();
+      if (name === "sessions.read") return {result:legacy};
       if (name === "route.settings") return {settings, presets:settings.name === "Default" ? [settings] : [defaultSettings,settings], models, triggers};
       if (name === "route.configure") {
         settings = {...input, revision:settings.revision + 1};
@@ -96,14 +99,20 @@ try {
         {provider:"claude", status:"ok", observedAt:now-3600_000, windows:{weekly:{usedPercent:50}}},
         {provider:"muse", status:"unavailable", observedAt:now, windows:{}}];
     }}};
-  }, {defaultSettings, models, triggers});
+  }, {defaultSettings, models, triggers, legacy});
   await livePanel.goto(url.href);
   const capture = name => livePanel.screenshot({path:fileURLToPath(new URL("live-"+name+".png",output)),fullPage:true});
   const nav = name => livePanel.getByRole("navigation", {name:"Task controls"}).getByRole("button", {
     name:{Routing:"Worker rules", Tasks:"Dispatch", Providers:"Provider usage", History:"Task history"}[name],
     exact:true,
   }).click();
-  const section = name => livePanel.getByLabel("Section", {exact:true}).selectOption(name);
+  const section = async name => {
+    if (!await livePanel.getByLabel("Section",{exact:true}).count()) {
+      await livePanel.getByText("Advanced configuration",{exact:true}).click();
+      await livePanel.getByRole("button",{name:"Fixture lab"}).click();
+    }
+    await livePanel.getByLabel("Section", {exact:true}).selectOption(name);
+  };
   await section("Tasks");
   assert.equal(await livePanel.getByRole("heading", {level:1, name:"Delivery Control"}).count(), 1);
   await livePanel.getByLabel("Orca run").waitFor();
@@ -195,7 +204,7 @@ try {
   }
   const disconnected = await chrome.newPage({viewport:{width:375,height:812}});
   await disconnected.goto(url.href);
-  await disconnected.getByText("Open Delivery Control in Orca.",{exact:true}).waitFor();
+  await disconnected.getByText("Supervisor disconnected",{exact:true}).waitFor();
   await disconnected.screenshot({path:fileURLToPath(new URL("live-disconnected.png",output)),fullPage:true});
   await disconnected.close();
   await localQuota.close();

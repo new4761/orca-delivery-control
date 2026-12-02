@@ -12,7 +12,7 @@ import time
 from .controller import Controller
 from .fakes import FixtureAdapters
 from .handoff import build_handoff, markdown
-from . import claude, live, orca_source, supervised, supervisor_cli
+from . import bot_team, claude, live, orca_source, supervised, supervisor_cli
 from .policy import bind_fixture, defaults, route, validate
 from .scenario import exercise
 from .snapshot import read_snapshot
@@ -92,6 +92,7 @@ def parse():
     phase.add_argument("--retry-reason", choices=("safe_boundary", "context_exhausted", "quota_denied"))
     phase.add_argument("--replacement")
     supervisor_cli.add_commands(commands)
+    bot_team.add_commands(commands)
     for name in ("live-quota", "live-resume", "live-start", "live-continue"):
         command = commands.add_parser(name)
         if name != "live-continue":
@@ -141,8 +142,12 @@ def parse():
 def main():
     args = parse()
     try:
-        if args.command in ("supervised-spec", "supervised-checkpoint", "supervised-serve"):
+        if args.command in ("supervised-spec", "supervised-checkpoint", "supervised-serve", "supervised-history",
+                            "supervised-enroll"):
             supervisor_cli.run(args, emit)
+            return
+        if args.command == "bot-team-plan":
+            bot_team.run(args, emit)
             return
         if args.command == "live-orca-check":
             emit(orca_source.verify(args.dispatch, args.from_provider))

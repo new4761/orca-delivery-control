@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -135,12 +136,76 @@ class Trial:
         assert [(task["status"], task["reason"]) for task in tasks] == [("paused", "no_eligible_profile")]
 
 
+def bot_hold(trial, inspect_report=None):
+    """Real resident loop, deliberately unenrollable identity, no provider turns."""
+    directory = trial.profile / "plugins-data/local.delivery-control/bot-supervised"
+    directory.mkdir(parents=True, mode=0o700)
+    tree = trial.root / "unregistered"
+    tree.mkdir()
+    checkpoints = trial.root / "checkpoints"
+    checkpoints.mkdir(mode=0o700)
+    objective = trial.root / "objective.txt"
+    objective.write_text("Disposable resident check\n\nPreset instructions:\nRead only")
+    spec = subprocess.check_output(["python3", "-B", "-m", "delivery_control", "supervised-spec",
+                                    "--objective-file", objective, "--checkpoint-directory", checkpoints],
+                                   cwd=trial.package)
+    item = dict(bot="missing-bot", item=1, task="missing-task", run="missing-run",
+                source_dispatch="missing-dispatch", worktree_id="missing-worktree", worktree=str(tree),
+                checkpoint_directory=str(checkpoints), preset="Resident test", preset_revision=1,
+                objective="Disposable resident check", instructions="Read only",
+                spec_sha256=hashlib.sha256(spec).hexdigest(), profiles=[
+                    dict(id="source", agent="codex", model="unverified", effort="high", group="local/codex/default/base")])
+    file = directory / "enrollment.json"
+    file.touch(mode=0o600)
+    file.write_text(json.dumps({"schema": 2, "tasks": [item]}))
+    with trial.runtime() as before:
+        trial.load()
+        def held():
+            db = directory / "ledger/supervisor.sqlite3"
+            if not db.exists():
+                return False
+            try:
+                with sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True) as conn:
+                    row = conn.execute("SELECT state FROM task WHERE key=?", (item["task"],)).fetchone()
+                return row and json.loads(row[0]).get("reason") == "native_ownership_unverified"
+            except sqlite3.OperationalError:
+                return False
+        wait_until(held, "No identity hold from the resident supervisor")
+        assert trial.running()
+        assert trial.call("orchestration", "worker-list", "--full")["workers"] == []
+        print("Resident held the unknown Bot task before any panel request. Zero native dispatches.")
+        if inspect_report:
+            inspect_report(trial)
+    with trial.runtime() as after:
+        assert before != after
+        wait_until(trial.running, "The resident Bot supervisor did not reactivate")
+        def held_after_restart():
+            report = trial.call("plugin", "dev", "request", "local.delivery-control", "supervisor.read")["result"]
+            return report["status"] == "observed" and [
+                t.get("reason") for t in report["tasks"]
+            ] == ["native_ownership_unverified"]
+        wait_until(held_after_restart, "The restarted supervisor did not confirm the ownership hold")
+        assert trial.call("orchestration", "worker-list", "--full")["workers"] == []
+        print("New Orca runtime confirmed the same hold. Zero native dispatches after restart.")
+        file.rename(directory / "disabled-enrollment.json")
+        def history_only():
+            report = trial.call("plugin", "dev", "request", "local.delivery-control", "supervisor.read")["result"]
+            return (report["status"] == "not_enrolled" and not report["tasks"] and
+                    any(e["reason"] == "native_ownership_unverified" for e in report["events"]))
+        wait_until(history_only, "Archived enrollment lost its persisted execution timeline")
+        print("Detaching the test enrollment retained its SQLite events with zero watched workers.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("package", type=Path)
+    parser.add_argument("--bot-hold", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="odc-plugin-smoke-") as temporary:
         trial = Trial(Path(temporary).resolve(), args.package.resolve(strict=True))
+        if args.bot_hold:
+            bot_hold(trial)
+            return
         with trial.runtime() as before:
             run, ledger = trial.enroll()
             trial.load()

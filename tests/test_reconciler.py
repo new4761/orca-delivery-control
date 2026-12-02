@@ -1,4 +1,5 @@
 from pathlib import Path
+from dataclasses import replace
 import tempfile
 import unittest
 
@@ -31,6 +32,8 @@ class OrcaFixture:
         self.effects.append(("stop", dispatch))
         self.views[task.key] = View("failed", last=dispatch, profile=old.profile,
                                     checkpoint=old.checkpoint, safe=True)
+        return {"dispatch": dispatch, "state": "stopped", "process_action": "closed_agent_terminal",
+                "helpers_clear": True}
 
     def start(self, task, profile, previous, checkpoint):
         old = self.views[task.key]
@@ -43,6 +46,7 @@ class OrcaFixture:
                                         checkpoint="next-" + dispatch, safe=True, adopted=checkpoint)
         if self.lost_start or self.drop_start:
             raise Hold("injected uncertainty")
+        return {"dispatch": dispatch, "state": "ready"}
 
 
 class SupervisorTests(unittest.TestCase):
@@ -78,6 +82,62 @@ class SupervisorTests(unittest.TestCase):
 
     def launches(self):
         return [value for kind, value in self.orca.effects if kind == "start"]
+
+    def enrolled_source(self):
+        self.task = replace(self.task, source_dispatch="original", enrollment="revision-1")
+        self.orca.views["task"] = View("dispatched", "original", "original", "P1", checkpoint="sha", safe=True)
+
+    def test_selected_worker_forwards_only_after_fence_and_ack(self):
+        self.enrolled_source()
+        self.lose("P1")
+        self.assertEqual(self.tick(1)["pending"]["action"], "stop")
+        self.journal.close()
+        self.open()
+        self.assertEqual(self.tick(1)["status"], "paused")
+        self.assertEqual(self.tick(1)["pending"]["action"], "start")
+        successor = self.orca.views["task"]
+        self.orca.views["task"] = replace(successor, adopted=None)
+        self.assertNotEqual(self.tick(2).get("owner"), successor.owner)
+        self.orca.views["task"] = successor
+        self.assertEqual(self.tick(1)["owner"], successor.owner)
+        self.lose("P2")
+        self.orca.lost_start = True
+        self.tick(3)
+        self.journal.close()
+        self.open()
+        self.assertEqual(self.tick()["profile"], "P3")
+        self.assertEqual(self.launches(), ["P2", "P3"])
+
+    def test_selected_worker_requires_exact_owner_exhaustion_and_eligible_successor(self):
+        self.enrolled_source()
+        source = self.orca.views["task"]
+        self.orca.views["task"] = replace(source, owner="other", last="other")
+        self.assertEqual(self.tick(1)["reason"], "enrolled_source_unverified")
+        self.orca.views["task"] = source
+        for signal in ("unknown", "recovering", "rate_limited", "authentication_required", "unavailable"):
+            self.orca.health["P1"] = Observation(signal)
+            self.tick(1)
+        self.lose("P1", "P2", "P3")
+        self.assertEqual(self.tick(1)["reason"], "no_eligible_profile")
+        self.orca.health["P2"] = Observation("healthy")
+        self.orca.views["task"] = replace(source, safe=False)
+        self.assertEqual(self.tick(1)["reason"], "safe_checkpoint_unverified")
+        self.orca.views["task"] = replace(source, status="failed", owner=None)
+        self.assertEqual(self.tick(1)["reason"], "source_fence_unverified")
+        self.assertEqual(self.orca.effects, [])
+
+    def test_selected_worker_ambiguous_stop_is_read_only_after_restart(self):
+        self.enrolled_source()
+        self.lose("P1")
+        def ambiguous(*args):
+            self.orca.effects.append(("stop", "original"))
+            raise Hold("timeout")
+        self.orca.stop = ambiguous
+        self.tick(1)
+        self.journal.close()
+        self.open()
+        self.assertEqual(self.tick()["reason"], "stop_receipt_unverified")
+        self.assertEqual(self.orca.effects, [("stop", "original")])
 
     def test_priority_failover_and_failback_at_every_rank(self):
         self.assertEqual(self.tick()["profile"], "P1")
@@ -176,3 +236,37 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(self.launches(), ["P2"])
         self.clock += 11
         self.assertEqual(self.tick()["profile"], "P1")
+
+    def test_native_request_readback_survives_restart_without_resending_stop(self):
+        from delivery_control.native_reconciler import UncertainMutation
+        self.enrolled_source()
+        self.lose("P1")
+        request = "c6d06dc5-3697-45c8-ad5e-38b8e496097d"
+        stop = self.orca.stop
+        receipts = {}
+        def lose_reply(*args):
+            receipts[request] = stop(*args)
+            raise UncertainMutation(request)
+        self.orca.stop = lose_reply
+        self.orca.recorded_receipt = lambda action, key: dict(receipts[key], request_id=key)
+        intent = self.tick(1)["pending"]
+        self.assertEqual(intent["request_id"], request)
+        self.journal.close()
+        self.open()
+        result = self.tick(1)
+        self.assertEqual(result["stop_receipt"]["request_id"], request)
+        self.assertEqual(result["pending"]["operation_id"], intent["operation_id"])
+        self.assertEqual(self.tick(1)["fenced"], intent)
+        self.assertEqual(self.orca.effects, [("stop", "original")])
+
+    def test_fast_completed_successor_requires_matching_native_adoption(self):
+        self.enrolled_source()
+        self.lose("P1")
+        self.tick(3)
+        successor = self.orca.views["task"]
+        self.orca.views["task"] = replace(successor, status="completed", owner=None, adopted=None)
+        self.assertEqual(self.tick(1)["reason"], "native_effect_or_adoption_unverified")
+        self.orca.views["task"] = replace(successor, status="completed", owner=None)
+        state = self.tick(1)
+        self.assertEqual((state["status"], state["last"], state["adopted"]), ("completed", successor.last, "sha"))
+        self.assertEqual(self.launches(), ["P2"])

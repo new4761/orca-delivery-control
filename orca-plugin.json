@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "delivery-control",
   "name": "Delivery Control",
-  "version": "0.10.4",
+  "version": "0.10.5",
   "description": "Configure versioned routing and role assignments for Delivery Control.",
   "engines": {
     "orca": ">=1.4.281"
@@ -14,6 +14,12 @@
     "events": [
       {
         "on": "agent.status.changed"
+      }
+    ],
+    "hooks": [
+      {
+        "event": "agent.launch.before",
+        "onError": "pass"
       }
     ],
     "panels": [

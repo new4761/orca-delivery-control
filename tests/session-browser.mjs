@@ -73,14 +73,16 @@ async function assign(name, key, team) {
 }
 try {
   await page.goto(panel.href);
+  await page.getByText("Advanced configuration", {exact:true}).click();
+  await btn("Fixture lab").click();
   await page.getByText("Fixture available", { exact: true }).waitFor();
   await btn("Set up leader + workers").click();
   assert.equal(await label("Section").inputValue(), "Workflows");
   assert.equal(await page.getByRole("radio", { name: "Leader + workers", exact: true }).isChecked(), true);
   assert.equal(await label("Leader routing preset").inputValue(), "deep-reasoning:1");
   assert.equal(await label("Worker routing preset").inputValue(), "balanced:1");
-  assert.ok(await page.getByText("Wonder 1.0 · high", { exact: true }).isVisible());
-  assert.ok(await page.getByText("Muse Spark 1.3 · high", { exact: true }).isVisible());
+  assert.ok(await page.getByText(/Wonder 1\.0 · high/).isVisible());
+  assert.ok(await page.getByText(/Muse Spark 1\.3 · high/).isVisible());
   assert.deepEqual((await controller.read()).sessions, []);
   await capture("leader-worker-setup");
   await page.getByRole("radio", { name: "Single agent", exact: true }).check();
@@ -125,6 +127,8 @@ try {
   await saved("Saved a new revision. Existing sessions keep their pinned version.");
   controller = createSessionRouting({ storage });
   await page.reload();
+  await page.getByText("Advanced configuration", {exact:true}).click();
+  await btn("Fixture lab").click();
   await page.getByText("Fixture available", { exact: true }).waitFor();
   await nav("Sessions");
   const solo = page.locator("section").filter({ has: page.getByRole("heading", { name: "Solo rehearsal" }) });
@@ -160,6 +164,6 @@ try {
   assert.deepEqual(errors, []);
   const disconnected = await browser.newPage();
   await disconnected.goto(panel.href);
-  await disconnected.getByText("Open Delivery Control in Orca.", { exact: true }).waitFor();
+  await disconnected.getByText("Supervisor disconnected", { exact: true }).waitFor();
   console.log("Six workflow sections verified at five widths in both themes. Config, pins, receipts and recovery use the actual fixture controller.");
 } finally { await browser.close(); }

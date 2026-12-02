@@ -136,6 +136,10 @@ class LiveRoutingTests(unittest.TestCase):
             current["usedPercent"] = 100
             decision = live.observe("muse", "/fixture", POLICY)
             self.assertEqual((decision["status"], decision["reason"]), ("wait", "five_hour"))
+            current["usedPercent"] = 102
+            decision = live.observe("muse", "/fixture", {"five_hour": "failover", "weekly": "failover"})
+            self.assertEqual((decision["status"], decision["exhausted"]), ("failover", ["five_hour"]))
+            self.assertEqual(decision["windows"]["five_hour"]["used_percent"], 102)
             weekly["usedPercent"] = 100
             decision = live.observe("muse", "/fixture", POLICY)
             self.assertEqual((decision["status"], decision["reason"]), ("failover", "weekly"))
