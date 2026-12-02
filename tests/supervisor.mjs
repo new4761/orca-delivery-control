@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createSupervisorLoop } from "../worker/supervisor.mjs";
+import { createSupervisorLoop, mergeSupervisorSnapshots } from "../worker/supervisor.mjs";
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -53,4 +53,22 @@ test("A17 wake for an unknown worktree is ignored", async () => {
   await sleep(30);
   loop.stop();
   assert.equal(calls, 1);
+});
+
+test("mergeSupervisorSnapshots combines bot and supervised buckets", () => {
+  const merged = mergeSupervisorSnapshots([
+    { status: "not_enrolled", tasks: [], events: [{ seq: 1, at: 100 }] },
+    { status: "observed", tasks: [{ task: "t1", worktree_id: "w1", authority: "dedicated_coordinator" }], events: [{ seq: 2, at: 200 }] },
+  ]);
+  assert.equal(merged.status, "observed");
+  assert.equal(merged.tasks.length, 1);
+  assert.equal(merged.tasks[0].task, "t1");
+  assert.deepEqual(merged.events.map(e => e.seq), [2, 1]);
+
+  const empty = mergeSupervisorSnapshots([
+    { status: "not_enrolled", tasks: [], events: [] },
+    { status: "not_enrolled", tasks: [], events: [] },
+  ]);
+  assert.equal(empty.status, "not_enrolled");
+  assert.deepEqual(empty.tasks, []);
 });

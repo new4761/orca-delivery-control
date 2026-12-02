@@ -66,9 +66,7 @@ async function ledgerHistory(directory, signal) {
   return JSON.parse(stdout);
 }
 
-async function reconcile(signal, botOnly) {
-  const profile = await runtimeProfile();
-  if (!profile) return { status: "runtime_unverified", tasks: [] };
+async function reconcileBucket(profile, signal, botOnly) {
   const dir = join(profile, "plugins-data", "local.delivery-control", botOnly ? "bot-supervised" : "supervised");
   const enrollment = join(dir, "enrollment.json");
   try {
@@ -97,6 +95,27 @@ async function reconcile(signal, botOnly) {
   const snapshot = JSON.parse(stdout);
   if (!Array.isArray(snapshot.tasks)) throw new Error("Supervisor report is invalid.");
   return { status: "observed", tasks: snapshot.tasks, events: snapshot.events ?? [] };
+}
+
+export function mergeSupervisorSnapshots(snapshots) {
+  const observed = snapshots.filter(item => item.status === "observed");
+  const tasks = snapshots.flatMap(item => item.tasks ?? []);
+  const events = snapshots
+    .flatMap(item => item.events ?? [])
+    .sort((a, b) => (b.at ?? 0) - (a.at ?? 0) || (b.seq ?? 0) - (a.seq ?? 0))
+    .slice(0, 25);
+  return { status: observed.length ? "observed" : "not_enrolled", tasks, events };
+}
+
+async function reconcile(signal, { botOnly = false, includeSupervised = false } = {}) {
+  const profile = await runtimeProfile();
+  if (!profile) return { status: "runtime_unverified", tasks: [] };
+  if (botOnly && includeSupervised) {
+    const bot = await reconcileBucket(profile, signal, true);
+    const supervised = await reconcileBucket(profile, signal, false);
+    return mergeSupervisorSnapshots([bot, supervised]);
+  }
+  return reconcileBucket(profile, signal, botOnly);
 }
 
 export function createSupervisorLoop(reconcileOnce, onChange, intervalMs = interval) {
@@ -154,6 +173,6 @@ export function createSupervisorLoop(reconcileOnce, onChange, intervalMs = inter
   };
 }
 
-export function startSupervisor(onChange, { botOnly = false } = {}) {
-  return createSupervisorLoop(signal => reconcile(signal, botOnly), onChange);
+export function startSupervisor(onChange, { botOnly = false, includeSupervised = false } = {}) {
+  return createSupervisorLoop(signal => reconcile(signal, { botOnly, includeSupervised }), onChange);
 }

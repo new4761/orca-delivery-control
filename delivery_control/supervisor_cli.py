@@ -10,7 +10,7 @@ import stat
 import sys
 import time
 
-from .native_reconciler import Binding, NativeOrca, orca_command, publish, task_spec
+from .native_reconciler import COORDINATOR_TITLE, Binding, NativeOrca, orca_command, publish, task_spec
 from .reconciler import Journal, Profile, Supervisor, Task, encoded
 from .store import Hold
 from .supervised import private_directory, read_private, write_new
@@ -112,6 +112,19 @@ def add_commands(commands):
     serve.add_argument("--report", action="store_true", help="Emit one JSON snapshot with --once")
     serve.add_argument("--apply", action="store_true", help="Authorize native starts and stops for this enrollment")
     serve.add_argument("--bot-only", action="store_true", help="Require an explicitly enrolled Bot dispatch")
+    enroll = commands.add_parser("supervised-enroll",
+                                 help="Create a plugin-coordinated Orca Run and enroll it for unattended failover")
+    enroll.add_argument("--worktree", type=Path, required=True, help="Canonical local Git worktree path")
+    objective_group = enroll.add_mutually_exclusive_group(required=True)
+    objective_group.add_argument("--objective", help="Task objective text")
+    objective_group.add_argument("--objective-file", type=Path, help="File containing the task objective")
+    enroll.add_argument("--preset", default="codex-to-wonder", help="Preset label to record on the enrollment")
+    enroll.add_argument("--profiles-json", type=Path, help="Optional JSON file containing ordered profile objects")
+    enroll.add_argument("--failback", choices=("never", "next_task", "safe_checkpoint"), default="safe_checkpoint")
+    enroll.add_argument("--cooldown-seconds", type=int, default=120)
+    enroll.add_argument("--poll-seconds", type=int, default=60)
+    enroll.add_argument("--profile-dir", type=Path, help="Orca profile directory (defaults to ORCA_USER_DATA_PATH)")
+    enroll.add_argument("--dry-run", action="store_true", help="Print the enrollment plan without mutating Orca")
 
 
 def make_checkpoint(args):
@@ -230,7 +243,112 @@ def bind_bot_ledger(directory, ledger):
             raise Hold("These Bot checkpoints already belong to another supervisor ledger") from None
 
 
+def default_supervised_profiles():
+    return [
+        {"id": "codex-primary", "agent": "codex", "model": "gpt-6.1-terra", "effort": "high",
+         "group": "local/codex/default/base"},
+        {"id": "muse-fallback", "agent": "muse", "model": "muse-spark-1.3", "effort": "max",
+         "group": "local/muse/system/subscription"},
+    ]
+
+
+def ensure_private_dir(path):
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(path, 0o700)
+    return private_directory(path.resolve(strict=True))
+
+
+def supervised_report(binding, state, view, ledger):
+    task = binding.task
+    profiles = {p.id: {"agent": p.agent, "model": p.model, "effort": p.effort, "group": p.group}
+                for p in task.profiles}
+    pending = state.get("pending") or {}
+    return {**public_state(task, state), "run": binding.run, "task": task.key, "worktree_id": binding.worktree_id,
+            "failback": task.failback, "authority": "dedicated_coordinator",
+            "pending_since": pending.get("created_at"), "pending_age_seconds": state.get("pending_age_seconds"),
+            "route_kind": pending.get("route_kind"),
+            "checkpoint_ready": bool(view and view.safe and view.checkpoint),
+            "owner": view.owner if view else None,
+            "requested": profiles.get(view.profile) if view else None,
+            "target_config": profiles.get(state.get("desired")),
+            "effective": profiles.get(view.profile) if view else None,
+            "surface": view.surface if view else None,
+            "checkpoint": view.checkpoint if view else None,
+            "adopted": (view.adopted if view else None) or state.get("adopted"),
+            "action": pending.get("action"),
+            "history": recent_events(ledger.db, task.key)}
+
+
+def enroll_supervised(args):
+    tree = absolute(args.worktree)
+    if not tree.is_dir():
+        raise Hold("The enrolled worktree path must be an existing directory")
+    objective = label(args.objective_file.read_text(encoding="utf-8") if args.objective_file else args.objective).strip()
+    profiles = json.loads(args.profiles_json.read_text(encoding="utf-8")) if args.profiles_json else default_supervised_profiles()
+    if not isinstance(profiles, list) or not profiles:
+        raise Hold("Expected a nonempty list of profiles for enrollment")
+    profile_root = args.profile_dir or Path(os.environ.get("ORCA_USER_DATA_PATH") or Path.home() / "Library/Application Support/orca")
+    supervised_dir = profile_root / "plugins-data" / "local.delivery-control" / "supervised"
+    slug = hashlib.sha256(f"{tree}:{objective}:{time.time_ns()}".encode()).hexdigest()[:12]
+    checkpoint_dir = supervised_dir / "checkpoints" / f"task-{slug}"
+    if args.dry_run:
+        return {
+            "dry_run": True, "worktree": str(tree), "preset": args.preset, "failback": args.failback,
+            "enrollment_path": str(supervised_dir / "enrollment.json"),
+            "checkpoint_directory": str(checkpoint_dir), "profiles": profiles,
+        }
+    current, _ = orca_command("worktree", "show", "--worktree", f"path:{tree}")
+    wt = current.get("worktree") or {}
+    worktree_id = label(wt.get("id"))
+    if wt.get("hostId") != "local" or wt.get("isArchived") or wt.get("isBare"):
+        raise Hold("The worktree must be an active local Orca worktree")
+    ensure_private_dir(supervised_dir)
+    ensure_private_dir(supervised_dir / "checkpoints")
+    checkpoint_dir = ensure_private_dir(checkpoint_dir)
+    terminals, _ = orca_command("terminal", "list", "--worktree", f"path:{tree}")
+    existing = [row for row in terminals.get("terminals", [])
+                if row.get("title") == COORDINATOR_TITLE and row.get("worktreeId") == worktree_id
+                and row.get("connected") is True and row.get("writable") is True and not row.get("orphaned")]
+    if existing:
+        coord = existing[0]
+    else:
+        created, _ = orca_command("terminal", "create", "--worktree", f"path:{tree}", "--title", COORDINATOR_TITLE)
+        coord = created.get("terminal") or created
+    handle = label(coord.get("handle"))
+    tab_id = label(coord.get("tabId"))
+    leaf_id = label(coord.get("leafId"))
+    run_res, _ = orca_command("orchestration", "run-create", "--objective", objective, "--from", handle)
+    run_id = label((run_res.get("run") or run_res).get("id"))
+    spec_text = task_spec(objective, checkpoint_dir)
+    task_res, _ = orca_command("orchestration", "task-create", "--run", run_id, "--spec", spec_text, "--from", handle)
+    task_id = label((task_res.get("task") or task_res).get("id"))
+    entry = {
+        "task": task_id, "run": run_id, "worktree_id": worktree_id, "worktree": str(tree),
+        "objective": objective, "checkpoint_directory": str(checkpoint_dir),
+        "preset": label(args.preset), "profiles": profiles,
+        "failback": args.failback, "cooldown_seconds": args.cooldown_seconds, "poll_seconds": args.poll_seconds,
+        "coordinator": {"tab_id": tab_id, "leaf_id": leaf_id},
+    }
+    enrollment_path = supervised_dir / "enrollment.json"
+    if enrollment_path.exists():
+        existing_doc = json.loads(read_private(enrollment_path, 262_144))
+        tasks = list(existing_doc.get("tasks") or [])
+    else:
+        tasks = []
+    tasks.append(entry)
+    doc = {"schema": 1, "tasks": tasks}
+    fd = os.open(enrollment_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        json.dump(doc, stream, indent=2)
+        stream.write("\n")
+    os.chmod(enrollment_path, 0o600)
+    return {"enrolled": True, "enrollment_path": str(enrollment_path), "entry": entry}
+
+
 def run(args, emit):
+    if args.command == "supervised-enroll":
+        emit(enroll_supervised(args))
+        return
     if args.command == "supervised-history":
         if not args.state:
             raise Hold("Select the existing private supervisor state directory")
@@ -298,6 +416,8 @@ def run(args, emit):
                     result = bot_report(binding, reconciled, adapter.last_view, ledger, authority)
                 elif binding.bot:
                     result["worktree_id"] = binding.worktree_id
+                elif args.report:
+                    result = supervised_report(binding, reconciled, adapter.last_view, ledger)
                 if args.report:
                     tasks.append(result)
                 elif result != last.get(task.key):
