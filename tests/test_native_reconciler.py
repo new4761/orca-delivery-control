@@ -1,11 +1,14 @@
 import json
+from dataclasses import replace
 from pathlib import Path
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from delivery_control import native_reconciler as native
+from delivery_control import supervisor_cli
 from delivery_control.reconciler import Profile, Task
 from delivery_control.store import Hold
 
@@ -54,6 +57,11 @@ class NativeAdapterTests(unittest.TestCase):
 
     def read(self, *args, **kwargs):
         self.commands.append(args)
+        if args[:3] == ("bot", "item", "show"):
+            return {"item": {"number": 41, "owner": {"botId": "bot"},
+                             "links": [{"kind": "dispatch", "ref": "dispatch"}]}}, "runtime"
+        if args[:2] == ("orchestration", "gate-list"):
+            return {"runId": "run", "gates": []}, "runtime"
         if args[0] == "worktree":
             return {"worktree": {"id": "tree", "path": str(self.root), "hostId": "local"}}, "runtime"
         if args == ("account", "list"):
@@ -87,6 +95,68 @@ class NativeAdapterTests(unittest.TestCase):
         self.assertIsNone(self.native.inspect(self.task).checkpoint)
         self.record["dispatch"]["progressNote"] = "odc checkpoint " + "b" * 64
         self.assertFalse(self.native.inspect(self.task).safe)
+
+    def test_bot_stop_requires_revocation_release_and_no_other_created_resource(self):
+        task = replace(self.task, source_dispatch="dispatch")
+        adapter = native.NativeOrca((replace(self.binding, task=task, bot="bot", item=41),))
+        self.rows[0].update(status="blocked", dispatch_id=None)
+        self.record["dispatch"].update(status="failed", capabilityRevokedAt="now")
+        terminal = dict(kind="terminal", role="agent", action="created", id="exact-terminal")
+        self.record["worker"].update(state="stopped", agentTerminalHandle=terminal["id"],
+                                     residualResources=[terminal])
+        self.record["observation"].update(status="exited", addressable=False)
+        self.record["terminalResource"].update(ownershipState="released", releaseState="released",
+                                               terminalHandle=terminal["id"])
+        view = adapter.inspect(task)
+        self.assertTrue(view.safe)
+        self.assertEqual((view.owner, view.checkpoint), (None, self.digest))
+        with self.subTest("extra helper"):
+            self.record["worker"]["residualResources"].append(dict(terminal, role="helper"))
+            with self.assertRaises(Hold):
+                adapter.inspect(task)
+            self.record["worker"]["residualResources"].pop()
+        with self.subTest("mismatched identity"):
+            self.record["terminalResource"]["terminalHandle"] = "other"
+            with self.assertRaises(Hold):
+                adapter.inspect(task)
+
+    def test_durable_operation_accepts_only_its_completed_native_method(self):
+        key = "f6ad009c-6c7b-4cf2-a919-b38691c46dc8"
+        original = dict(dispatchId="dispatch", state="stopped", processAction="closed_agent_terminal",
+                        mutation={"requestId": key})
+        reply = dict(requestId=key, state="completed", method="orchestration.workerStop", receipt=original)
+        with patch.object(native, "orca_command", return_value=(reply, "runtime")) as read:
+            value = self.native.recorded_receipt("stop", key)
+            self.assertEqual((value["request_id"], value["dispatch"], value["helpers_clear"]), (key, "dispatch", True))
+            read.assert_called_once_with("orchestration", "request-show", "--request", key, current_caller=True)
+            self.assertIsNone(self.native.recorded_receipt("start", key))
+            reply["state"] = "pending"
+            self.assertIsNone(self.native.recorded_receipt("stop", key))
+
+    def test_stop_receipt_distinguishes_omitted_helpers_from_failed_cleanup(self):
+        receipt = dict(dispatchId="dispatch", state="stopped", processAction="closed_agent_terminal")
+        self.assertEqual(native.stop_evidence(receipt), dict(dispatch="dispatch", state="stopped",
+                         helpers_clear=True, process_action="closed_agent_terminal"))
+        for fields in ({"helpers": ["helper"]}, {"helpers": None}, {"helperWarning": "retained"}):
+            self.assertFalse(native.stop_evidence(dict(receipt, **fields))["helpers_clear"])
+
+    def test_worker_can_publish_exact_objective_with_separate_preset_instructions(self):
+        binding = replace(self.binding, instructions="Read only")
+        self.rows[0]["spec"] = binding.spec
+        checkpoint = json.loads((self.dir / (self.digest + ".json")).read_bytes())
+        path = self.dir / "input.json"
+        path.touch(mode=0o600)
+        path.write_text(json.dumps({k: checkpoint[k] for k in native.CHECKPOINT_FIELDS}))
+        args = SimpleNamespace(checkpoint_directory=str(self.dir), file=path, dispatch="dispatch", adopted=None)
+        with patch.object(supervisor_cli, "orca_command", side_effect=self.read):
+            self.assertEqual(supervisor_cli.make_checkpoint(args), {"checkpoint": self.digest})
+
+    def test_copied_bot_enrollment_cannot_create_another_mutation_owner(self):
+        ledger = self.dir.parent / "ledger"
+        supervisor_cli.bind_bot_ledger(self.dir, ledger)
+        supervisor_cli.bind_bot_ledger(self.dir, ledger)
+        with self.assertRaises(Hold):
+            supervisor_cli.bind_bot_ledger(self.dir, self.dir.parent / "copy" / "ledger")
 
     def test_revalidates_native_ownership_before_effects(self):
         with self.assertRaises(Hold):

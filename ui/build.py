@@ -1,4 +1,5 @@
 """Build a self-contained sandboxed Orca panel and its direct browser preview."""
+import hashlib
 import json
 from pathlib import Path
 from textwrap import indent
@@ -11,8 +12,14 @@ def contents():
     policy = json.loads((ROOT / "delivery_control/default-policy.json").read_text())
     fixture = json.loads((ROOT / "fixtures/overview.json").read_text())
     version = json.loads((ROOT / "orca-plugin.json").read_text())["version"]
-    data = json.dumps(dict(policy=policy, fixture=fixture, version=version), ensure_ascii=False).replace("<", "\\u003c")
-    return """<!doctype html>
+    fingerprint = hashlib.sha256()
+    files = [ROOT / "orca-plugin.json"]
+    for directory, suffixes in [("worker", {".json", ".mjs"}), ("delivery_control", {".py", ".json"})]:
+        files.extend(p for p in (ROOT / directory).iterdir() if p.suffix in suffixes)
+    for path in sorted(files):
+        fingerprint.update(str(path.relative_to(ROOT)).encode() + b"\0" + path.read_bytes() + b"\0")
+    data = json.dumps(dict(policy=policy, fixture=fixture, version=version, build="0" * 64), ensure_ascii=False).replace("<", "\\u003c")
+    panel = """<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -32,7 +39,7 @@ function createTaskViews(root, feedback, rehearsal) {
 </script>
 <script>
 function initializePanel(app, feedback) {
-""" + indent((SOURCE / "sessions.js").read_text(), "  ") + """}
+""" + indent((SOURCE / "sessions.js").read_text() + (SOURCE / "gateway.js").read_text(), "  ") + """}
 </script>
 <script>
 const app = document.getElementById("app");
@@ -45,6 +52,8 @@ else initializePanel(app, feedback);
 </body>
 </html>
 """
+    fingerprint.update(panel.encode())
+    return panel.replace('"build": "' + "0" * 64 + '"', '"build": "' + fingerprint.hexdigest() + '"', 1)
 
 
 def build():
