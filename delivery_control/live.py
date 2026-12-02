@@ -26,8 +26,10 @@ def subscription_env():
     return env
 
 
-def codex_observation(cwd, policy):
+def codex_observation(cwd, policy, model=None, effort=None):
     """Verify included capacity and the requested model without starting a model turn."""
+    model = MODELS["codex"] if model is None else model
+    effort = CODEX_EFFORT if effort is None else effort
     command = ["codex", "app-server", "--stdio", *CODEX_ROUTE]
     with connect(command, cwd, subscription_env(), 12) as rpc:
         rpc.call("initialize", {"clientInfo": {"name": "delivery_control", "version": __version__}})
@@ -38,12 +40,19 @@ def codex_observation(cwd, policy):
         decision = codex_quota(rpc.call("account/rateLimits/read"), policy, time.time())
         if decision["status"] != "ready":
             return decision
-        page = rpc.call("model/list", {"limit": 100, "includeHidden": False})
-        for entry in page["data"]:
-            if (entry.get("model") == MODELS["codex"] and entry.get("hidden") is False
-                    and any(effort.get("reasoningEffort") == CODEX_EFFORT
-                            for effort in entry["supportedReasoningEfforts"])):
-                return decision
+        cursor, seen = None, set()
+        while True:
+            page = rpc.call("model/list", {"limit": 100, "includeHidden": False,
+                                           **({"cursor": cursor} if cursor else {})})
+            for entry in page["data"]:
+                if (entry.get("model") == model and entry.get("hidden") is False
+                        and any(e.get("reasoningEffort") == effort
+                                for e in entry["supportedReasoningEfforts"])):
+                    return decision
+            cursor = page.get("nextCursor")
+            if not cursor or cursor in seen:
+                break
+            seen.add(cursor)
         return dict(decision, status="hold", reason="model_or_effort_unverified")
 
 
@@ -104,7 +113,8 @@ def muse_cli_quota(payload, policy, now):
         if not isinstance(row, dict) or row.get("windowDurationMins", minutes) != minutes:
             return {"status": "hold", "reason": "unknown_quota"}
         reset, used = row.get("resetsAtMs"), row.get("usedPercent")
-        if type(reset) is not int or reset <= now * 1000 or not finite(used) or not 0 <= used <= 100:
+        # Muse can report usage above 100% after a turn crosses the allowance.
+        if type(reset) is not int or reset <= now * 1000 or not finite(used) or used < 0:
             return {"status": "hold", "reason": "unknown_quota"}
         windows.append({"minutes": minutes, "used": used, "reset": (reset + 999) // 1000})
     # A partial snapshot can establish exhaustion but not included capacity.

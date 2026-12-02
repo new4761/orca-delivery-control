@@ -43,8 +43,8 @@ export function fixtureAdapter(storage) {
 
 const nativeBlocker = "Native launches run through Orca. Per-launch provider/account, Fast mode and permission mode are not exposed by Orca's public launch API; Orca's own settings apply. A launch receipt alone does not prove context transfer.";
 const routeVersion = ref => ref.route + " v" + ref.revision;
-export function createSessionRouting({ storage, adapter = fixtureAdapter(storage), now = Date.now }) {
-  const adapterKind = adapter.kind ?? "fixture";
+export function createSessionRouting({ storage, configurationOnly = false, adapter = configurationOnly ? null : fixtureAdapter(storage), now = Date.now }) {
+  const adapterKind = configurationOnly ? "supervisor" : adapter.kind ?? "fixture";
   let queue = Promise.resolve();
   const initial = () => ({ schema: 1, config: structuredClone(defaults), sessions: [], journal: [],
     observations: [], probes: {}, legacy: null });
@@ -68,7 +68,7 @@ export function createSessionRouting({ storage, adapter = fixtureAdapter(storage
           slot.phase === "active" && time - slot.ownedAt >= contextAge ? "four-hour checkpoint" : null;
         return reason ? [{ session: session.id, role: slot.role, reason }] : [];
       }));
-    return { output: { ...state, nativeBlocker, adapterKind, watchdog: { mode: "read-only", checkedAt: time, due } } };
+    return { output: { ...state, nativeBlocker: configurationOnly ? "Execution belongs to the enrolled Bot supervisor." : nativeBlocker, adapterKind, watchdog: { mode: "read-only", checkedAt: time, due } } };
   });
   const change = action => input => transaction(async state => ({ write: true, output: await action(state, input ?? {}) }));
   const audit = (state, session, slot, type, details = {}) => {
@@ -83,7 +83,11 @@ export function createSessionRouting({ storage, adapter = fixtureAdapter(storage
     return { session, slot };
   };
 
-  const save = change((state, input) => { configure(state.config, input); });
+  const save = change((state, input) => {
+    const config = structuredClone(state.config);
+    configure(config, input);
+    state.config = config;
+  });
   const remove = change((state, input) => { archive(state.config, input); });
   const assign = change((state, input) => {
     if (adapterKind === "fixture" ? input.fixture !== true : input.native !== true) throw Error(nativeBlocker);
@@ -103,7 +107,8 @@ export function createSessionRouting({ storage, adapter = fixtureAdapter(storage
     for (const slot of roles) {
       slot.task = slot.role === "worker" ? input.workerTask : input.task;
       slot.worktree = slot.role === "worker" ? input.workerWorktree : input.worktree;
-      const { route } = resolve(state.config, input.workflow, slot.role, false);
+      const { route, candidates } = resolve(state.config, input.workflow, slot.role, false);
+      if (candidates.some(row => row.deployment.native)) throw Error("Native presets require Bot enrollment through the Python supervisor.");
       slot.preset = routeVersion({ route: route.id, revision: route.revision });
     }
     if (state.sessions.some(row => row !== current && !row.terminal &&
@@ -325,5 +330,6 @@ export function createSessionRouting({ storage, adapter = fixtureAdapter(storage
     };
   });
 
+  if (configurationOnly) return { read, save, archive: remove, migrate };
   return { read, save, archive: remove, assign, observe, dispatch, reconcile, checkpoint, recover, waitFor, wake, retire, migrate };
 }

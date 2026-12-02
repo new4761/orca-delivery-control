@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 export const defaults = JSON.parse(readFileSync(new URL("./routing-defaults.json", import.meta.url), "utf8"));
@@ -30,6 +31,30 @@ const versioned = (rows, row, previous) => {
   rows.push({ ...row, revision: previous + 1 });
 };
 
+// A native picker selection is stored in the same pinned deployment registry as legacy routes.
+// These records carry no credential and grant no launch capability.
+function nativeCandidate(config, row) {
+  const { agent, account, model, effort, surface } = row.native;
+  if (!agent || !agentId(agent) || !/^(system|managed-[0-9a-f]{16})$/.test(account) ||
+      (model !== null && (typeof model !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,119}$/.test(model))) ||
+      (effort !== null && (!model || !id(effort))) || (surface !== null && !surfaces.includes(surface))) {
+    throw Error("Review the native stage selections.");
+  }
+  const native = { agent, account, model, effort, surface };
+  const agentKey = "native." + agent, accountKey = agentKey + "." + account;
+  const key = "native." + createHash("sha256").update(JSON.stringify(native)).digest("hex").slice(0, 32);
+  const ensure = (rows, record) => {
+    const current = recent(rows, record.id);
+    if (!current) rows.push({ ...record, discovered: true });
+    else if (!current.discovered || current.archived) throw Error("The native profile reference is unavailable.");
+  };
+  ensure(config.providers, { id: agentKey, label: agent, adapter: "orca-agent" });
+  ensure(config.accounts, { id: accountKey, label: account, provider: agentKey, buckets: [], credentialRef: null });
+  ensure(config.deployments, { id: key, revision: 1, label: model ?? "Orca default", account: accountKey,
+    host: "local", model, efforts: [effort ?? "default"], capabilities: [], native });
+  return { ...row, deployment: key, revision: 1, agent, surface, effort: effort ?? "default" };
+}
+
 export function configure(config, { kind, value, previous = 0 }) {
   if (!value || !identity(value)) throw Error("Enter a name and valid ID.");
   const { id: key, label } = value;
@@ -60,16 +85,17 @@ export function configure(config, { kind, value, previous = 0 }) {
     }
     case "route": {
       const rows = value.candidates;
-      if (!Array.isArray(rows) || rows.length > 64 || !rows.some(x => x?.enabled === true) ||
+      if (!Array.isArray(rows) || !rows.some(x => x?.enabled === true) ||
           !policies.includes(value.unknown) || !Number.isInteger(value.retryLimit) || value.retryLimit < 0 || value.retryLimit > 5 ||
           !freeText(value.instructions, 2000) || (value.recovery != null && !recoveries.includes(value.recovery))) {
         throw Error("Choose enabled candidates, an unknown quota policy and a retry limit from 0 to 5.");
       }
       const seen = new Set();
-      const candidates = rows.map(row => {
+      const candidates = rows.map(input => {
+        const row = input?.native ? nativeCandidate(config, input) : input;
         const deployment = row && revision(row.revision) && find(config.deployments, row.deployment, row.revision);
         if (!deployment || recent(config.deployments, row.deployment)?.archived ||
-            !deployment.efforts.includes(row.effort) || seen.has(deployment.id) ||
+            !deployment.efforts.includes(row.effort) || (!deployment.native && seen.has(deployment.id)) ||
             typeof row.enabled !== "boolean" || (row.unknown != null && !policies.includes(row.unknown)) ||
             !freeText(row.notes, 500) || !agentId(row.agent) ||
             (row.surface != null && !surfaces.includes(row.surface))) {
