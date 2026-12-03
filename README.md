@@ -1,27 +1,43 @@
 # Orca Delivery Control
 
-Orca sidebar for local worker activity, provider quota, and single-worker failover. A separate Python controller supports checkpoint and workflow rehearsals using a local SQLite ledger.
+Orca sidebar for provider health, routing presets, workflows and supervised failover of enrolled Orca workers. A Python controller in the same package performs native supervision with a local SQLite ledger and runs the fixture rehearsals.
 
-**Overview** opens to the leader and worker setup. Under **Tasks**, use **Worker rules** to set a quota trigger and order enabled worker models before dispatch. **Provider usage** shows Orca account quota and **Task history** shows recent worker dispatches.
+## Release 0.11.0
+
+What the packaged plugin does in this release:
+
+| Surface | Status in 0.11.0 |
+| --- | --- |
+| Gateway sidebar (Providers, Presets, Workflows, Workers) | Packaged. Presets and workflows are versioned configuration; saving them starts no work. |
+| Resident supervisor for enrolled tasks | Packaged. The trusted worker runs the Python supervisor for `bot-supervised/` and `supervised/` enrollments (see [Run the controller through the Orca plugin](#run-the-controller-through-the-orca-plugin)). |
+| Pre-launch failover hook | Packaged. `agent.launch.before` can rewrite a launch to a healthy fallback from the saved preset. |
+| Sessions | Configuration only. The packaged worker registers no fixture or native session execution. |
+| Tasks first dispatch (Worker rules) | Library and rehearsal only. The packaged worker does not register its `route.*` handlers. |
+| Fixture lab (Sessions, Tasks, recovery) | Browser rehearsal with the fixture controller only. |
+| 0.6.3 supervised pilot builder | Historical development build; see below. |
+
+Manifest: entry point `worker/quota.mjs`, execution `trusted-worker`, Orca 1.4.281 or later. Requested grants: `storage:own` and `agent:read`, the `agent.status.changed` event, the `agent.launch.before` hook, one panel and one status bar item. The trusted worker also runs the local Orca CLI and `python3` from the installed package.
 
 ## Install the sidebar
 
-Use Orca 1.4.281 or later. Install the sidebar with:
+Install the exact release tag. A tag pin stays fixed until you choose to upgrade:
 
 ```sh
-orca plugin install new4761/orca-delivery-control@master --json
+orca plugin install new4761/orca-delivery-control@v0.11.0 --json
 ```
 
-For an existing local checkout, run `orca plugin install "$PWD"` from the repository root. Orca displays the requested access and provides the approval command. The trusted worker calls the local Orca CLI to read quota and tasks and to start the selected worker. The plugin stores its failover setting and attempt records on the Mac where you enable it.
+Orca displays the requested access and provides the approval command. Review the grants above before approving. Branches (`main`, `master`) are development lines, not install targets. To upgrade an existing install, read the release notes and grants for the new tag, then run the install command with that tag. For a local checkout, run `orca plugin install "$PWD"` from the repository root.
 
 ## Start one worker when leaders are out of quota
+
+> Library and rehearsal only in 0.11.0. The packaged worker does not register the `route.*` handlers this flow uses, so it is not available from the installed sidebar. The fixture lab exercises it in the browser rehearsal.
 
 1. Open **Delivery Control → Tasks → Worker rules**. Edit the default preset or use **New preset** to name a copy. Select the trigger, enable your worker providers, choose their models and set their priority. **Save rules** makes the preset active for future tasks. Saving alone starts no work.
 2. Under **Tasks**, open **Dispatch**, select a run and a ready unassigned task, and enter its registered worktree path. Put task instructions and any checkpoint in the Orca task.
 3. **Enable automatic failover** pins the saved revision to that task and checks the trigger every minute while Orca is open. **Start worker now** skips the trigger and immediately checks the saved worker order and quota.
 4. Use **Refresh status** for the receipt, **Pause failover** to pause an armed task, and **Task history** to see worker activity. To change an armed task’s rules, save the new preset and enable it again for that task.
 
-The default preset waits for fresh readings that show both Claude and Codex are exhausted and then selects Muse Spark 1.3. Other triggers can wait for one provider or run when the selected task is ready. Orca chooses the first enabled worker with reported capacity. The optional Muse probe permits a single attempt when its reading is missing. A known Muse cooldown or tracker outage still holds the relevant launch.
+The default preset waits for fresh readings that show both Claude and Codex are exhausted and then selects Muse Spark 1.3. Other triggers can wait for one provider or run when the selected task is ready. A worker qualifies only with complete, scoped allowance evidence: fresh five-hour and weekly windows, both under their limits with a future reset, read for the host system-default account an Orca launch uses. Partial, stale, error, managed-account or remote-runtime readings hold. The Muse probe is off by default. When enabled, it allows one attempt per 15 minutes only when Orca reports a fresh Muse row with no usage windows; a preset saved before 0.11.0 must be saved again before it can probe. A known Muse cooldown or tracker outage still holds the relevant launch.
 
 If Orca returns a ready dispatch receipt but its details are temporarily unavailable, **Refresh status** checks that same dispatch again. If the receipt is missing or the launch outcome is unknown, check the task in Orca before proceeding.
 
@@ -60,23 +76,21 @@ The local controller uses the native Orca task and worker ledger. The first supp
 }
 ```
 
+Each worktree may be enrolled for one task. The supervisor claims the worktree with an owner-only marker, `delivery-control-writer.json`, in that worktree's Git directory before it inspects or changes the task. Every ledger on the Mac (standalone, resident Bot and resident supervised) honours the same marker, and it is released only after the owning ledger records native completion. A second task on the same worktree is held with reason `worktree_reserved_by_other_writer`, or `worktree_enrolled_twice` when one enrollment lists it twice. To release a marker whose task you have retired by hand, confirm in Orca that no dispatch is live and delete the file.
+
 From the checkout run `rtk proxy python3 -B -m delivery_control supervised-serve --enrollment enrollment.json` to verify native identity without dispatching. After approving the trial's native starts and stops, run the same command with `--apply` and supply `--state <private-ledger-directory>` before `supervised-serve`. Run it as a dedicated process. Use the same enrollment and ledger across restarts. Refrain from independently launching or stopping the same task. If an effect remains unverified, inspect the native task and worker history before authorizing any recovery.
+
+Every start or stop intent is journaled before the effect with a local operation ID, the host and a fingerprint of the exact arguments, plus Orca's request ID and receipt when Orca returns them. A lost reply is adopted by native readback; nothing is re-sent. An Orca refusal shows as `failed` / `native_refused`. To review a held intent, run `rtk proxy python3 -B -m delivery_control --state <ledger> supervised-resolve --enrollment enrollment.json --task <task>`; it prints the intent and a fresh native readback without any effect. Add `--clear` to drop the intent only when the readback proves Orca still shows the pre-intent ownership and no receipt names a dispatch.
 
 ### Run the controller through the Orca plugin
 
-Build the 0.6.3 package from the existing 0.6.2 plugin folder. Pin the package to the intended Orca data directory so it can start from the desktop.
+The installed 0.11.0 package runs the resident supervisor itself; no separate build is needed. For enrolled tasks, prepare the exact spec using `supervised-spec` **from the installed package directory**. The spec records where the worker's checkpoint command lives. Until you have authorization for native starts and stops, leave enrollment outside the plugin's watched directories.
 
-```sh
-rtk proxy python3 -B ui/build_supervised_plugin.py \
-  --base "$vnext_plugin" --profile "$orca_data_directory" --output "$package"
-rtk proxy orca plugin validate "$package" --json
-```
+Historical: `ui/build_supervised_plugin.py` produced the 0.6.3 supervised pilot from a 0.6.2 plugin folder (`worker/index.mjs` and `ui/panel.tsx`). That base is not published in this repository or any release tag, so the pilot cannot be rebuilt from a clean checkout. It is kept for reference only; use the 0.11.0 package instead.
 
-After the owner approves loading this package, use Orca's `plugin dev load`. For enrolled tasks, prepare the exact spec using `supervised-spec` **from the package directory**. The spec records where the worker's checkpoint command lives. Until you have authorization for native starts and stops, leave enrollment outside the plugin's watched directory.
+To activate approved enrolled tasks, place the owner-only `enrollment.json` in `plugins-data/local.delivery-control/supervised/` (or `bot-supervised/` for Bot enrollments) inside the Orca data directory. Make the `supervised` directory mode `0700` and the file mode `0600`. The resident worker runs one controller pass at a time and preserves its ledger in the same directory. Use either the resident worker or the standalone supervisor for a task. Remove the enrollment file from the watched directory to prevent new passes. An in-flight operation still needs reconciliation.
 
-To activate approved enrolled tasks, place the owner-only `enrollment.json` in `plugins-data/local.delivery-control/supervised/` inside the pinned Orca data directory. Make the `supervised` directory mode `0700` and the file mode `0600`. The resident worker runs one controller pass at a time and preserves its ledger in the same directory. Use either the resident worker or the standalone supervisor for a task. Remove the enrollment file from the watched directory to prevent new passes. An in-flight operation still needs reconciliation.
-
-Query current status with `rtk proxy orca plugin dev request local.delivery-control supervisor.read --json`. The reproducible zero-turn test is `rtk proxy python3 -B tests/smoke_supervised_plugin.py "$package"`. It uses a temporary Orca profile and checks background operation before the first request, restart, and the absence of worker dispatches.
+Query current status with `rtk proxy orca plugin dev request local.delivery-control supervisor.read --json`. The zero-turn smoke harness, `rtk proxy python3 -B tests/smoke_supervised_plugin.py "$package"`, targets the historical 0.6.3 package layout. It uses a temporary Orca profile and checks background operation before the first request, restart, and the absence of worker dispatches.
 
 ## Sync Delivery Control and the State Machine workflow
 
@@ -88,7 +102,7 @@ On each Mac, use Orca 1.4.281 or later with the **State Machine** plugin enabled
    orca plugin update new4761.delivery-control --json
    ```
 
-   If Orca asks for approval, review the requested access and use the approval command it provides. Install from `@master` to switch an existing installation to the release branch. A commit pin stays fixed.
+   If Orca asks for approval, review the requested access and use the approval command it provides. A tag or commit pin stays fixed, so `update` does not move it to a newer release; install the new tag instead.
 2. On GitHub, browse the repository at that commit. Open `docs/long-running-task.state-machine.json`, select **Raw**, and copy the JSON.
 3. In Orca, go to **State Machine → Workflows → Import document**, paste the JSON, and select **Import**. A document with the same ID replaces the saved copy when you confirm. If you edited that copy in Orca, use **Export .json** before replacing it.
 4. Open the **Delivery Control** sidebar. In **State Machine → Saved workflows**, open **Delivery Control · Long-running task** and check that the graph loads.
@@ -177,24 +191,25 @@ Orca also provides a manual same-task retry through `orchestration worker-start 
 
 The primary Delivery Control panel supports versioned routing presets and single-agent or leader-plus-worker workflow assignments. For disposable execution, add a Fixture provider, account and deployment, set a quota observation, and assign the exact workflow revision to a fixture session. Sessions and History show the requested and effective model, routing decisions and checkpoint recovery. The supplied default model names are aliases pending native verification.
 
-Open **Delivery Control → Tasks** for supervised dispatch, worker rules, provider usage and task history. The session controller executes only fixtures. Native session binding and checkpoint transfer remain gated.
+In the installed sidebar, the **Workers** tab shows enrolled workers and their supervision state, and **Providers** shows native quota readings. The session controller executes only fixtures, and only in the browser rehearsal. Native session binding and checkpoint transfer remain gated.
 
 ## Build and verify
 
+Requires Python 3.9 or later and Node 22 or later. Rebuild the panel after any change under `ui/`, `worker/` or `delivery_control/`, then run the release gate:
+
 ```sh
 python3 -B ui/build.py
-python3 -B -m unittest discover -s tests -v
-node --test tests/quota.mjs tests/routing.mjs tests/session-routing.mjs
-orca plugin validate .
+scripts/verify.sh
 ```
 
-For the browser suite, install Playwright and Chromium using Node and npm:
+`scripts/verify.sh` runs every Python suite (including the check that this README's install command, the manifest and a fresh panel build agree) and every Node fixture and native-mock suite in `tests/*.mjs`. It needs no Orca, provider accounts or network. Set `VERIFY_ORCA=1` to add `orca plugin validate . --json`. `tests/gateway-browser.mjs` and `tests/embedded-sidebar.mjs` are live desktop harnesses and are never run by the gate.
+
+For the browser suites, install Playwright and Chromium using Node and npm, then run the gate with `--browser`:
 
 ```sh
 npm install --no-save --no-package-lock playwright
 npx playwright install chromium
-node tests/browser.mjs
-node tests/session-browser.mjs
+scripts/verify.sh --browser
 ```
 
 Set `DELIVERY_PLAYWRIGHT` to an existing Playwright module path or `DELIVERY_CHROME` to a compatible browser executable if needed. Browser test screenshots are written to `.artifacts/screenshots/`. See the [delivery and recovery contract](docs/02-DELIVERY-CONTRACT.md) for the state model.
