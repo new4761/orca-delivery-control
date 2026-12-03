@@ -10,6 +10,7 @@ import stat
 import sys
 import time
 
+from . import reservation
 from .native_reconciler import COORDINATOR_TITLE, Binding, NativeOrca, orca_command, publish, task_spec
 from .reconciler import Journal, Profile, Supervisor, Task, encoded
 from .store import Hold
@@ -39,7 +40,9 @@ def delay(value, low, high):
     return value
 
 
-def read_enrollment(path):
+def read_enrollment(path, *, hold_conflicts=False):
+    """Parse an enrollment. A worktree enrolled for two tasks is rejected unless the caller
+    asks to hold those rows itself (the serving loop does, so existing ledgers keep working)."""
     payload = json.loads(read_private(path, 262_144))
     if not isinstance(payload, dict) or payload.get("schema") not in (1, 2) or not payload.get("tasks"):
         raise Hold("Expected a nonempty supervisor enrollment")
@@ -92,7 +95,43 @@ def read_enrollment(path):
     for values in ([b.task.key for b in bindings], [b.directory for b in bindings]):
         if len(set(values)) != len(values):
             raise Hold("Each task and checkpoint directory must be enrolled only once")
+    if not hold_conflicts and reservation.worktree_conflicts(bindings):
+        raise Hold("Each worktree must be enrolled for only one task")
     return tuple(bindings)
+
+
+HELD_REASONS = {"worktree_enrolled_twice", "worktree_reserved_by_other_writer"}
+
+
+def reconcile_reserved(controller, ledger, binding, conflicts):
+    """Reconcile one task only while it is its worktree's single unresolved writer.
+
+    Returns (state, reconciled). A held row performs no inspection or native effect and
+    writes nothing to the ledger; an operator reviews the overlap without stopping anyone.
+    """
+    task = binding.task
+    if task.key in conflicts:
+        return {"status": "paused", "reason": "worktree_enrolled_twice"}, False
+    recorded = controller.journal.get("task", task.key) or {}
+    if recorded.get("status") != "completed":
+        try:
+            reservation.claim(binding, ledger)
+        except Hold:
+            return {"status": "paused", "reason": "worktree_reserved_by_other_writer"}, False
+    reconciled = controller.reconcile(task)
+    if reconciled.get("status") == "completed":
+        try:
+            reservation.release(binding, ledger)
+        except Hold:
+            pass  # A later pass retries; completion never re-admits another writer early.
+    return reconciled, True
+
+
+def held_report(binding, state):
+    task = binding.task
+    return {**public_state(task, state), "task": task.key, "run": binding.run, "worktree_id": binding.worktree_id,
+            "bot": binding.bot, "item": binding.item, "preset_revision": binding.preset_revision,
+            "failback": task.failback, "authority": "unverified", "owner": None, "history": []}
 
 
 def add_commands(commands):
@@ -279,6 +318,19 @@ def supervised_report(binding, state, view, ledger):
             "history": recent_events(ledger.db, task.key)}
 
 
+def enrolled_elsewhere(data_root, tree):
+    """Return the task already enrolled for this exact worktree in either resident bucket."""
+    for bucket in ("supervised", "bot-supervised"):
+        path = data_root / bucket / "enrollment.json"
+        if not path.exists():
+            continue
+        document = json.loads(read_private(path, 262_144))
+        for item in document.get("tasks") or []:
+            if isinstance(item, dict) and item.get("worktree") == str(tree):
+                return bucket, item.get("task")
+    return None
+
+
 def enroll_supervised(args):
     tree = absolute(args.worktree)
     if not tree.is_dir():
@@ -297,6 +349,8 @@ def enroll_supervised(args):
             "enrollment_path": str(supervised_dir / "enrollment.json"),
             "checkpoint_directory": str(checkpoint_dir), "profiles": profiles,
         }
+    if enrolled_elsewhere(supervised_dir.parent, tree):
+        raise Hold("This worktree already has an enrolled task. Remove that enrollment before adding another")
     current, _ = orca_command("worktree", "show", "--worktree", f"path:{tree}")
     wt = current.get("worktree") or {}
     worktree_id = label(wt.get("id"))
@@ -369,7 +423,8 @@ def run(args, emit):
         return
     if args.report and not args.once:
         raise Hold("--report requires --once")
-    bindings = read_enrollment(args.enrollment)
+    bindings = read_enrollment(args.enrollment, hold_conflicts=True)
+    conflicts = reservation.worktree_conflicts(bindings)
     if args.bot_only and not all(b.bot for b in bindings):
         raise Hold("The Bot supervisor requires schema 2 dispatch enrollments")
     adapter = ReportingOrca(bindings) if args.report else NativeOrca(bindings)
@@ -403,9 +458,12 @@ def run(args, emit):
                 task = binding.task
                 if args.report:
                     adapter.last_view = None
-                reconciled = controller.reconcile(task)
+                reconciled, admitted = reconcile_reserved(controller, args.state, binding, conflicts)
                 result = public_state(task, reconciled)
-                if binding.bot and args.report:
+                if not admitted:
+                    result = held_report(binding, reconciled) if args.report else dict(
+                        result, task=task.key, worktree_id=binding.worktree_id)
+                elif binding.bot and args.report:
                     authority = "unverified"
                     if adapter.last_view and adapter.last_view.status != "completed":
                         try:
