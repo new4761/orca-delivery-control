@@ -24,6 +24,19 @@ function quotaWindow(window) {
   return { usedPercent: window.usedPercent, minutes: window.windowMinutes, resetsAt: epochMillis(window.resetsAt) };
 }
 
+// Orca's tracker rows carry no account ID. A row is scoped to the account an Orca launch
+// uses only when the tracker reads the host runtime and the provider has no managed
+// account selected (the system default). Anything else cannot qualify a dispatch.
+function trackerScope(result, provider) {
+  const target = result.rateLimits?.[provider + "Target"];
+  if (target != null && target?.runtime !== "host") return "remote-runtime";
+  const accounts = result[provider];
+  if (accounts == null) return "host-system";
+  if (typeof accounts !== "object" || Array.isArray(accounts)) return "unknown";
+  if (accounts.activeAccountId != null || accounts.activeAccountIdsByRuntime?.host != null) return "managed-account";
+  return "host-system";
+}
+
 export function quotaSnapshot(reply) {
   const pools = reply?.result?.rateLimits;
   if (reply?.ok !== true || !pools || typeof pools !== "object" || Array.isArray(pools)) {
@@ -34,7 +47,7 @@ export function quotaSnapshot(reply) {
     const matched = pool?.provider === provider;
     const observedAt = matched ? epochMillis(pool.updatedAt) : null;
     const status = matched && ["ok", "error", "unavailable"].includes(pool.status) ? pool.status : "unavailable";
-    return { provider, observedAt, status,
+    return { provider, observedAt, status, scope: trackerScope(reply.result, provider),
       windows: status === "ok" && observedAt ? Object.fromEntries(windows.flatMap(name => {
         const value = quotaWindow(pool[name]);
         return value ? [[name, value]] : [];

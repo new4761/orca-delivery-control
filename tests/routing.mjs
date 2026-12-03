@@ -8,13 +8,17 @@ const runtimeId = "example-runtime";
 const dispatchId = "ctx_example";
 const launch = { agent:"muse", model:"muse-spark-1.3", effort:"high" };
 const window = (usedPercent, minutes = 300) => ({ usedPercent, minutes, resetsAt:now + 60_000 });
-const pool = (provider, windows, observedAt = now) => ({ provider, status:"ok", observedAt, windows });
+const pool = (provider, windows, observedAt = now, scope = "host-system") =>
+  ({ provider, status:"ok", observedAt, scope, windows });
 const exhaustedLeaders = [pool("claude", {session:window(100)}), pool("codex", {weekly:window(100, 10080)})];
+// Issue #4: a dispatch needs every applicable window, fresh and under its limit, for the launch scope.
+const museReady = pool("muse", {session:window(10), weekly:window(10, 10080)});
+const ready = [...exhaustedLeaders, museReady];
 
 function fixture() {
   const values = new Map();
   const calls = [];
-  const state = { pools:[], attempts:[], runtimeId, spec:"approved task", taken:false, now,
+  const state = { pools:[museReady], attempts:[], runtimeId, spec:"approved task", taken:false, now,
     receiptState:"ready", launch, worktreeId:"worktree-one" };
   const storage = { get: async key => values.get(key), set: async (key, value) => { values.set(key, value); } };
   const makeRoute = () => createRouting({ storage, quota:async signal => {
@@ -71,7 +75,7 @@ test("automatic launch requires fresh quota in a matching window for both leader
   assert.equal(starts(), 0);
 });
 
-test("manual route starts exactly one requested local Muse worker even when quota is unknown", async () => {
+test("manual route starts exactly one requested local Muse worker with verified allowance", async () => {
   const { route, starts, makeRoute } = fixture();
   assert.equal((await route.runs()).runs[0].id, target.run);
   assert.equal((await route.tasks(target)).tasks[0].id, target.task);
@@ -89,7 +93,7 @@ test("automatic route survives worker restart, waits for leaders and starts only
   const restarted = makeRoute();
   assert.equal((await restarted.tick()).mode, "armed");
   assert.equal(starts(), 0);
-  state.pools = exhaustedLeaders;
+  state.pools = ready;
   assert.equal((await restarted.tick()).mode, "started");
   assert.equal(await restarted.tick(), undefined);
   assert.equal(starts(), 1);
@@ -99,7 +103,7 @@ test("pause, changed task, and prior dispatch invalidate the automatic launch", 
   const { route, state, starts } = fixture();
   await route.arm(target);
   assert.equal((await route.pause()).mode, "paused");
-  state.pools = exhaustedLeaders;
+  state.pools = ready;
   assert.equal(await route.tick(), undefined);
   await route.arm(target);
   state.spec = "different task instructions";
@@ -134,7 +138,7 @@ test("manual launch holds a confirmed Muse limit", async () => {
 test("pause cancels a pending automatic quota check before the launch", async () => {
   const { route, state, starts } = fixture();
   await route.arm(target);
-  state.pools = exhaustedLeaders;
+  state.pools = ready;
   const checking = Promise.withResolvers();
   state.checkQuota = signal => new Promise(resolve => {
     signal.addEventListener("abort", resolve, {once:true});
@@ -150,7 +154,7 @@ test("pause cancels a pending automatic quota check before the launch", async ()
 test("leader resets during task verification prevent automatic launch", async () => {
   const { route, state, starts } = fixture();
   await route.arm(target);
-  state.pools = exhaustedLeaders;
+  state.pools = ready;
   state.beforeCommand = command => {
     if (command === "worker-list") state.now = now + 60_001;
   };
@@ -181,6 +185,8 @@ test("a confirmed Muse cooldown survives missing readings and restart until rese
   assert.match((await restarted.start(target)).error, /Muse is out of quota/);
   assert.equal(starts(), 0);
   state.now = reset;
+  state.pools = [pool("muse", {session:{...window(10), resetsAt:reset + 60_000},
+    weekly:{...window(10, 10080), resetsAt:reset + 60_000}}, reset)];
   assert.equal((await restarted.start(target)).mode, "started");
 });
 
@@ -193,7 +199,7 @@ test("an old exhausted Muse reading with a future reset still blocks a probe", a
 
 test("automatic launch reads provider eligibility again after verifying the task", async () => {
   const { route, state, starts } = fixture();
-  state.pools = exhaustedLeaders;
+  state.pools = ready;
   await route.arm(target);
   state.beforeCommand = command => {
     if (command === "worker-list") state.pools = [...exhaustedLeaders, pool("muse", {session:window(100)})];
@@ -243,6 +249,12 @@ test("saved rules survive restart and an armed task keeps its confirmed revision
   state.pools = [pool("codex",{weekly:window(30,10080)})];
   assert.equal((await restarted.tick()).mode, "armed");
   state.pools.push(pool("claude",{session:window(100)}));
+  // A single fresh weekly row is partial evidence: the five-hour window is missing.
+  const partial = await restarted.tick();
+  assert.equal(partial.mode, "armed");
+  assert.deepEqual(partial.decisions.find(row => row.agent === "codex"), {agent:"codex", reason:"partial"});
+  assert.equal(starts(), 0);
+  state.pools[0] = pool("codex",{weekly:window(30,10080), session:window(40)});
   state.expectedLaunch = state.launch = {agent:"codex",model:"gpt-6.2-sol",effort:"high"};
   const result = await restarted.tick();
   assert.equal(result.mode, "started");
@@ -251,7 +263,8 @@ test("saved rules survive restart and an armed task keeps its confirmed revision
 });
 
 test("invalid rules and stale confirmation are rejected; unknown Muse can be disabled", async () => {
-  const {route,starts} = fixture();
+  const {route,state,starts} = fixture();
+  state.pools = [];
   const {settings} = await route.settings();
   for (const workers of [[], settings.workers.map(row => ({...row,enabled:false})),
     settings.workers.map(row => ({...row,model:"unlisted"}))]) {

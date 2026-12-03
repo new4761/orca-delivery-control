@@ -12,11 +12,25 @@ test("allowlists quota fields and ignores invalid or failed observations", () =>
     muse:{provider:"wrong", status:"ok", updatedAt, weekly:valid},
   }}});
   assert.deepEqual(readings, [
-    {provider:"codex", observedAt:updatedAt, status:"ok", windows:{weekly:{
+    {provider:"codex", observedAt:updatedAt, status:"ok", scope:"host-system", windows:{weekly:{
       usedPercent:83, minutes:10080, resetsAt:valid.resetsAt}}},
-    {provider:"claude", observedAt:updatedAt, status:"error", windows:{}},
-    {provider:"muse", observedAt:null, status:"unavailable", windows:{}},
+    {provider:"claude", observedAt:updatedAt, status:"error", scope:"host-system", windows:{}},
+    {provider:"muse", observedAt:null, status:"unavailable", scope:"host-system", windows:{}},
   ]);
+});
+
+test("scopes a tracker row to the launch account only for the host system default", () => {
+  const updatedAt = 1795979163937;
+  const row = provider => ({provider, status:"ok", updatedAt});
+  const scopes = Object.fromEntries(quotaSnapshot({ok:true, result:{
+    codex:{accounts:[], activeAccountId:null, activeAccountIdsByRuntime:{host:null, wsl:null}},
+    claude:{accounts:[{id:"a"}], activeAccountId:null, activeAccountIdsByRuntime:{host:"a"}},
+    kimi:{accounts:[{id:"b"}], activeAccountId:"b"},
+    rateLimits:{codex:row("codex"), claude:row("claude"), kimi:row("kimi"), grok:row("grok"), muse:row("muse"),
+      codexTarget:{runtime:"host"}, grokTarget:{runtime:"wsl"}},
+  }}).map(item => [item.provider, item.scope]));
+  assert.deepEqual(scopes, {codex:"host-system", claude:"managed-account", kimi:"managed-account",
+    grok:"remote-runtime", muse:"host-system"});
 });
 
 test("rejects missing quota envelopes without returning raw errors", () => {
