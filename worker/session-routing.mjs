@@ -6,6 +6,8 @@ const stateKey = "delivery-control-session-routing-v1";
 const contextAge = 4 * 60 * 60 * 1000;
 const probeCooldown = 15 * 60 * 1000;
 const minute = 60_000;
+// A role must own its current deployment this long before it may return to a higher rank.
+export const failbackDwell = 10 * minute;
 const roleStates = workflow => (workflow.mode === "single" ? ["single"] : ["leader", "worker"])
   .map(role => ({ role, phase: "configured", epoch: 0, checkpoint: null, attempt: null }));
 
@@ -19,7 +21,8 @@ export function fixtureAdapter(storage) {
       if (prior) return prior.receipt;
       const { id, deployment, checkpoint, session, role, epoch, fault } = operation;
       const receipt = { operation: id, attempt: "fixture-" + id, deployment: deployment.id, model: deployment.model,
-        effort: fault === "effective-mismatch" ? "different" : operation.effort, checkpoint, session, role, epoch, task: operation.task, worktree: operation.worktree };
+        effort: fault === "effective-mismatch" ? "different" : operation.effort, checkpoint, session, role, epoch, task: operation.task, worktree: operation.worktree,
+        instructions: operation.instructions ?? "", stageInstructions: operation.stageInstructions ?? "" };
       // Reconciliation can inspect the authoritative executor effect by the
       // deterministic identity; no second storage write is needed to admit it.
       await storage.set(attemptKey(receipt.attempt), { receipt, fenced: false });
@@ -39,6 +42,15 @@ export function fixtureAdapter(storage) {
       return !!executor && !executor.fenced && executor.receipt.epoch === epoch;
     }
   };
+}
+
+// Rows written before fixture isolation (v0.8.0 could record a native launch as a
+// fixture) stay visible but read-only: a non-fixture row, a receipt the fixture executor
+// did not issue, or an unresolved intent without this controller's adapter marker.
+export function historicalSession(session) {
+  return session.fixture !== true || session.roles.some(slot =>
+    (slot.attempt && !String(slot.attempt.attempt ?? "").startsWith("fixture-")) ||
+    (slot.intent && slot.intent.adapter !== "fixture"));
 }
 
 const nativeBlocker = "Native launches run through Orca. Per-launch provider/account, Fast mode and permission mode are not exposed by Orca's public launch API; Orca's own settings apply. A launch receipt alone does not prove context transfer.";
@@ -71,10 +83,13 @@ export function createSessionRouting({ storage, configurationOnly = false, adapt
       session.roles.flatMap(slot => {
         const reason = slot.phase === "reconcile" ? "launch receipt" :
           slot.phase === "fencing" ? "executor fence" :
-          slot.phase === "active" && time - slot.ownedAt >= contextAge ? "four-hour checkpoint" : null;
+          slot.phase === "active" && time - slot.ownedAt >= contextAge ? "four-hour checkpoint" :
+          slot.failbackPending ? "failback awaiting approval" : null;
         return reason ? [{ session: session.id, role: slot.role, reason }] : [];
       }));
-    return { output: { ...state, nativeBlocker: configurationOnly ? "Execution belongs to the enrolled Bot supervisor." : nativeBlocker, adapterKind, watchdog: { mode: "read-only", checkedAt: time, due } } };
+    const sessions = state.sessions.map(session => historicalSession(session) ?
+      { ...session, historical: true, review: "Recorded before fixture isolation. Kept read-only for review." } : session);
+    return { output: { ...state, sessions, nativeBlocker: configurationOnly ? "Execution belongs to the enrolled Bot supervisor." : nativeBlocker, adapterKind, watchdog: { mode: "read-only", checkedAt: time, due } } };
   });
   const change = action => input => transaction(async state => ({ write: true, output: await action(state, input ?? {}) }));
   const audit = (state, session, slot, type, details = {}) => {
@@ -85,6 +100,7 @@ export function createSessionRouting({ storage, configurationOnly = false, adapt
     const slot = session?.roles.find(row => row.role === input.role);
     if (!slot) throw Error("Choose an assigned session and role.");
     if (session.terminal) throw Error("This session is closed.");
+    if (historicalSession(session)) throw Error("This session was recorded before fixture isolation and is read-only pending review.");
     if (slot.epoch !== input.epoch) throw Error("Ownership changed. Reload the session.");
     return { session, slot };
   };
@@ -97,6 +113,8 @@ export function createSessionRouting({ storage, configurationOnly = false, adapt
   const remove = change((state, input) => { archive(state.config, input); });
   const assign = change((state, input) => {
     if (adapterKind === "fixture" ? input.fixture !== true : input.native !== true) throw Error(nativeBlocker);
+    const recorded = typeof input.id === "string" && find(state.sessions, input.id);
+    if (recorded && historicalSession(recorded)) throw Error("This session was recorded before fixture isolation and is read-only pending review.");
     if (!id(input.id) || !id(input.task) || !id(input.worktree) ||
         typeof input.label !== "string" || !input.label.trim() || input.label.length > 100 ||
         !revision(input.workflow?.revision)) throw Error("Enter a fixture session, task, worktree and exact workflow revision.");
@@ -201,11 +219,12 @@ export function createSessionRouting({ storage, configurationOnly = false, adapt
       const { candidate } = selection;
       for (const probe of selection.probeKeys) state.probes[probe] = now() + probeCooldown;
       const policy = resolve(state.config, session.workflow, slot.role);
-      const operation = { id: randomUUID(), session: session.id, role: slot.role, epoch: slot.epoch + 1,
+      const operation = { id: randomUUID(), adapter: adapterKind, session: session.id, role: slot.role, epoch: slot.epoch + 1,
         task: slot.task, worktree: slot.worktree, checkpoint: slot.checkpoint?.id ?? null,
         deployment: candidate.deployment, effort: candidate.effort,
         agent: candidate.agent ?? null, surface: candidate.surface ?? null,
-        instructions: policy?.route?.instructions ?? policy?.instructions ?? "",
+        instructions: policy?.route?.instructions ?? "",
+        stageInstructions: candidate.notes ?? "",
         fault: ["receipt-lost", "effective-mismatch"].includes(input.fault) ? input.fault : null };
       Object.assign(slot, { intent: operation, phase: "reconcile", retryAt: null, reason: "Waiting for an exact execution receipt." });
       slot.epoch = operation.epoch;
@@ -244,13 +263,73 @@ export function createSessionRouting({ storage, configurationOnly = false, adapt
     slot.wait = null;
   });
 
-  const checkpoint = change((state, input) => {
+  const checkpoint = change(async (state, input) => {
     const { session, slot } = selected(state, input);
     if (slot.phase !== "active") throw Error("Only an active role can checkpoint.");
     if (!id(input.boundary)) throw Error("Enter a checkpoint boundary ID.");
     slot.checkpoint = { id: "checkpoint-" + randomUUID(), task: slot.task, worktree: slot.worktree,
       epoch: slot.epoch, savedAt: now(), boundary: input.boundary, wait: slot.wait ?? null };
     audit(state, session, slot, "checkpoint saved", { checkpoint: slot.checkpoint.id });
+    // A saved checkpoint is the proven boundary where the pinned recovery policy applies.
+    return returnToRank(state, session, slot, false);
+  });
+
+  // The first higher-ranked enabled stage with fresh, verified availability on its own
+  // deployment scope and no current cooldown or blocker on any of its scopes.
+  function higherRanked(state, session, slot, time) {
+    const { route, candidates } = resolve(state.config, session.workflow, slot.role);
+    const rank = candidates.findIndex(row => row.deployment.id === slot.attempt?.deployment);
+    for (const candidate of rank > 0 ? candidates.slice(0, rank) : []) {
+      if (!candidate.enabled) continue;
+      const own = "deployment:" + candidate.deployment.id + ":" + candidate.deployment.revision;
+      const scopes = [own, ...candidate.account.buckets.map(bucket => "bucket:" + bucket)];
+      const evidence = state.observations.filter(row => scopes.includes(row.scope) && row.verified === true &&
+        Number.isFinite(row.observedAt) && row.observedAt <= time && row.expiresAt > time);
+      if (evidence.some(row => row.status === "unavailable" || row.status === "blocked")) continue;
+      if (evidence.some(row => row.scope === own && row.status === "available")) {
+        return { route, target: candidate.deployment.id };
+      }
+    }
+    return { route, target: null };
+  }
+
+  // Apply the pinned route revision's recovery policy at a proven checkpoint boundary.
+  // Stay never moves; Manual needs explicit approval at the boundary; Safe moves once.
+  async function returnToRank(state, session, slot, approved) {
+    const time = now();
+    const { route, target } = higherRanked(state, session, slot, time);
+    const policy = route.recovery ?? "stay";
+    const hold = reason => {
+      // A pending approval lapses once its boundary no longer qualifies.
+      slot.failbackPending = null;
+      return { returned: false, policy, reason };
+    };
+    if (policy === "stay") return hold("stay on the current stage");
+    if (!target) return hold("no higher-ranked stage with fresh availability");
+    if (slot.phase !== "active" || !slot.attempt || slot.wait || slot.checkpoint?.epoch !== slot.epoch) {
+      return hold("no proven checkpoint boundary");
+    }
+    if (time - slot.ownedAt < failbackDwell) return hold("failback cooldown");
+    if (policy === "manual" && !approved) {
+      slot.failbackPending = { target, checkpoint: slot.checkpoint.id, at: time };
+      audit(state, session, slot, "failback awaiting approval", { target, checkpoint: slot.checkpoint.id });
+      return { returned: false, policy, reason: "awaiting approval", target };
+    }
+    if (policy === "manual" && slot.failbackPending?.checkpoint !== slot.checkpoint.id) {
+      return hold("approval belongs to an earlier boundary");
+    }
+    if (!await adapter.quiesce(slot.attempt)) throw Error("The old executor could not be fenced.");
+    audit(state, session, slot, "executor fenced", { checkpoint: slot.checkpoint.id, reason: "failback " + policy, target });
+    Object.assign(slot, { preference: target, attempt: null, transient: null, failbackPending: null, phase: "handoff",
+      reason: "Returning to a recovered higher-ranked stage from the saved checkpoint." });
+    return { returned: true, policy, target };
+  }
+
+  const failback = change(async (state, input) => {
+    const { session, slot } = selected(state, input);
+    if (input.approve !== true) throw Error("Approve the return at the saved checkpoint.");
+    if (!slot.failbackPending) throw Error("No failback is waiting for approval.");
+    return returnToRank(state, session, slot, true);
   });
 
   async function recover(input) {
@@ -311,6 +390,7 @@ export function createSessionRouting({ storage, configurationOnly = false, adapt
     } else slot.transient = null;
     slot.attempt = null;
     slot.fenceIntent = null;
+    slot.failbackPending = null;
     slot.phase = "handoff";
     slot.reason = "Old fixture executor fenced. Resume from the saved checkpoint.";
     audit(state, session, slot, "executor fenced", { checkpoint: slot.checkpoint.id, reason: input.reason });
@@ -338,5 +418,5 @@ export function createSessionRouting({ storage, configurationOnly = false, adapt
   });
 
   if (configurationOnly) return { read, save, archive: remove, migrate };
-  return { read, save, archive: remove, assign, observe, dispatch, reconcile, checkpoint, recover, waitFor, wake, retire, migrate };
+  return { read, save, archive: remove, assign, observe, dispatch, reconcile, checkpoint, recover, failback, waitFor, wake, retire, migrate };
 }

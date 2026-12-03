@@ -114,9 +114,21 @@ let launchHook;
 let healthTimer;
 
 export default function activate(orca) {
+  return activateWith(orca);
+}
+
+// Dependencies are injectable so the packaged wiring can be tested without starting the
+// resident supervisor, provider readers or the Orca CLI.
+export function activateWith(orca, {
+  startSupervisor: start = startSupervisor,
+  providerRead: readProviders = providerRead,
+  run: runNative = args => readOrca(args, undefined, 15_000),
+  manifest = () => readFile(new URL("../orca-plugin.json", import.meta.url), "utf8"),
+  healthInterval = 60_000,
+} = {}) {
   if (supervisor) return;
   // A worker-owned status item activates the resident even with its HTML panel closed.
-  supervisor = startSupervisor(snapshot => {
+  supervisor = start(snapshot => {
     void orca.host.call("statusBar.update", { id: "delivery-supervisor", visible: snapshot.tasks.length > 0,
       text: "Watched workers · " + snapshot.tasks.length }).catch(() => {});
   }, { botOnly: true, includeSupervised: true });
@@ -129,7 +141,7 @@ export default function activate(orca) {
   async function refreshLaunchCache() {
     try {
       const [readings, stored] = await Promise.all([
-        providerRead(["codex", "muse", "claude"]).catch(() => null),
+        readProviders(["codex", "muse", "claude"]).catch(() => null),
         orca.storage?.get?.("delivery-control-session-routing-v1").catch(() => null),
       ]);
       if (Array.isArray(readings)) {
@@ -142,7 +154,7 @@ export default function activate(orca) {
     }
   }
   void refreshLaunchCache();
-  healthTimer = setInterval(() => { void refreshLaunchCache(); }, 60_000);
+  healthTimer = setInterval(() => { void refreshLaunchCache(); }, healthInterval);
   healthTimer.unref?.();
   orca.panels.handle("failover.status", () => ({
     observedAt: cachedReadingsAt || null,
@@ -168,7 +180,7 @@ export default function activate(orca) {
   });
   // Packages with an already-declared status subscription or launch hook activate them here.
   const active = supervisor;
-  void readFile(new URL("../orca-plugin.json", import.meta.url), "utf8").then(raw => {
+  void manifest().then(raw => {
     const manifest = JSON.parse(raw);
     if (active === supervisor && manifest.contributes?.events?.some(e => e.on === "agent.status.changed")) {
       subscription = orca.events.on("agent.status.changed", event => {
@@ -208,7 +220,6 @@ export default function activate(orca) {
   }).catch(() => {});
   orca.panels.handle("quota.read", (_input, { signal }) => readLocalQuota(signal));
   orca.panels.handle("activity.read", (_input, { signal }) => readLocalActivity(signal));
-  const runNative = args => readOrca(args, undefined, 15_000);
   const sessionRouting = createSessionRouting({ storage: orca.storage, configurationOnly: true });
   const launcher = createLauncher({ run: runNative });
   let discoveryCache;
@@ -216,7 +227,7 @@ export default function activate(orca) {
   async function discovery() {
     if (discoveryCache && Date.now() - discoveryCache.at < 60_000) return discoveryCache;
     const [agents, accounts] = await Promise.all([launcher.discoverAgents(), launcher.discoverAccounts()]);
-    const readings = await providerRead(agents.map(a => a.id)).catch(() => []);
+    const readings = await readProviders(agents.map(a => a.id)).catch(() => []);
     if (Array.isArray(readings) && readings.length) {
       cachedReadings = readings;
       cachedReadingsAt = Date.now();

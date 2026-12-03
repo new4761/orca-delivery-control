@@ -220,6 +220,8 @@ function openRoute(route, duplicate) {
 }
 function workflowsHome() {
   if (!state) return empty("Workflows unavailable", "Connect to the plugin's configuration store.");
+  // The top tab must render an open workflow editor (New workflow, Set up leader + workers).
+  if (editor) return region();
   return versionsPage("workflow");
 }
 function presHome() {

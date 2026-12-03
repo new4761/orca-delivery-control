@@ -28,7 +28,17 @@ await page.exposeFunction("requestFixture", async (name, value) => {
 await page.addInitScript(() => { window.orca = { plugin: { request: (name, value) => window.requestFixture(name, value) } }; });
 const label = name => page.getByLabel(name, { exact: true });
 const btn = name => page.getByRole("button", { name, exact: true });
-const nav = name => label("Section").selectOption(name);
+const tab = name => page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name, exact: true });
+// Since 0.10.4 Workflows is a top tab; the other fixture sections sit behind Advanced configuration.
+async function nav(name) {
+  if (name === "Workflows") return tab("Workflows").click();
+  if (!(await label("Section").count())) {
+    await tab("Providers").click();
+    await page.getByText("Advanced configuration", { exact: true }).click();
+    await btn("Fixture lab").click();
+  }
+  await label("Section").selectOption(name);
+}
 const capture = name => page.screenshot({ path: fileURLToPath(new URL(name + ".png", archive)), fullPage: true });
 async function saved(text = "Configuration saved.") {
   await page.getByRole("status").getByText(text, { exact: true }).waitFor();
@@ -77,7 +87,7 @@ try {
   await btn("Fixture lab").click();
   await page.getByText("Fixture available", { exact: true }).waitFor();
   await btn("Set up leader + workers").click();
-  assert.equal(await label("Section").inputValue(), "Workflows");
+  assert.equal(await tab("Workflows").getAttribute("aria-current"), "page");
   assert.equal(await page.getByRole("radio", { name: "Leader + workers", exact: true }).isChecked(), true);
   assert.equal(await label("Leader routing preset").inputValue(), "deep-reasoning:1");
   assert.equal(await label("Worker routing preset").inputValue(), "balanced:1");
@@ -134,6 +144,10 @@ try {
   const solo = page.locator("section").filter({ has: page.getByRole("heading", { name: "Solo rehearsal" }) });
   await solo.getByRole("button", { name: "Dispatch fixture" }).click();
   await solo.getByText("Effective · fixture/model-b · high", { exact: true }).waitFor();
+  // Issue #1: the displayed evidence is the fixture executor's own receipt.
+  const soloReceipt = (await controller.read()).sessions.find(row => row.label === "Solo rehearsal").roles[0].attempt;
+  assert.match(soloReceipt.attempt, /^fixture-/);
+  assert.equal(soloReceipt.model + " · " + soloReceipt.effort, "fixture/model-b · high");
   const team = page.locator("section").filter({ has: page.getByRole("heading", { name: "Team rehearsal" }) });
   await team.getByRole("button", { name: "Dispatch fixture" }).first().click();
   await team.getByText("Effective · fixture/model-b · high", { exact: true }).waitFor();
@@ -162,6 +176,30 @@ try {
     }
   }
   assert.deepEqual(errors, []);
+  // Issue #1: the same panel against the packaged, configuration-only controller offers no fixture execution.
+  const packagedStore = new Map();
+  const packaged = createSessionRouting({ configurationOnly: true, storage: {
+    async get(key) { return structuredClone(packagedStore.get(key)); },
+    async set(key, value) { packagedStore.set(key, structuredClone(value)); } } });
+  const production = await browser.newPage({ viewport: { width: 360, height: 800 } });
+  const productionErrors = [];
+  production.on("pageerror", error => productionErrors.push(error.message));
+  await production.exposeFunction("requestPackaged", async (name, value) => {
+    const command = name.startsWith("sessions.") ? name.slice("sessions.".length) : null;
+    if (!command || typeof packaged[command] !== "function") return { error: "No handler for " + name };
+    try { return { result: (await packaged[command](value)) ?? null }; }
+    catch (error) { return { error: error.message }; }
+  });
+  await production.addInitScript(() => { window.orca = { plugin: { request: (name, value) => window.requestPackaged(name, value) } }; });
+  await production.goto(panel.href);
+  await production.getByText("Advanced configuration", { exact: true }).click();
+  assert.equal(await production.getByRole("button", { name: "Fixture lab", exact: true }).count(), 0);
+  await production.getByRole("button", { name: "Legacy registry", exact: true }).click();
+  assert.deepEqual(await production.getByLabel("Section", { exact: true }).locator("option").allTextContents(),
+    ["Providers & models", "Workflows", "Routing presets", "History"]);
+  assert.equal(await production.getByRole("button", { name: /fixture/i }).count(), 0);
+  await production.screenshot({ path: fileURLToPath(new URL("packaged-registry.png", archive)), fullPage: true });
+  assert.deepEqual(productionErrors, []);
   const disconnected = await browser.newPage();
   await disconnected.goto(panel.href);
   await disconnected.getByText("Supervisor disconnected", { exact: true }).waitFor();
