@@ -145,6 +145,12 @@ def add_commands(commands):
     checkpoint.add_argument("--file", type=Path, required=True)
     checkpoint.add_argument("--adopted")
     commands.add_parser("supervised-history", help="Read recent transitions from an existing private supervisor ledger")
+    resolve = commands.add_parser("supervised-resolve",
+                                  help="Read back one task's unresolved native intent; optionally clear it")
+    resolve.add_argument("--enrollment", type=Path, required=True)
+    resolve.add_argument("--task", required=True)
+    resolve.add_argument("--clear", action="store_true",
+                         help="Clear the intent only if native readback proves Orca is unchanged")
     serve = commands.add_parser("supervised-serve", help="Run the local controller for enrolled Orca tasks")
     serve.add_argument("--enrollment", type=Path, required=True)
     serve.add_argument("--once", action="store_true")
@@ -205,6 +211,39 @@ def make_checkpoint(args):
     return {"checkpoint": publish(binding, directory, args.dispatch, payload, args.adopted)}
 
 
+def resolve_pending(ledger, adapter, binding, clock, clear=False):
+    """Operator readback for an unresolved intent. Never issues a native effect.
+
+    Clearing is allowed only when Orca still shows exactly the pre-intent ownership and no
+    receipt records a native dispatch for the intent. The next supervisor pass decides again.
+    """
+    task = binding.task
+    state = ledger.get("task", task.key)
+    pending = (state or {}).get("pending")
+    if not pending:
+        return {"task": task.key, "status": (state or {}).get("status"), "pending": None}
+    view = adapter.inspect(task)
+    if pending["action"] == "start":
+        unchanged = view.owner is None and view.last == pending.get("source") and view.status in ("ready", "failed")
+    else:
+        unchanged = view.status == "dispatched" and view.owner == pending.get("source") == view.last
+    receipt = state.get(pending["action"] + "_receipt") or {}
+    report = {"task": task.key, "status": state.get("status"), "reason": state.get("reason"),
+              "action": pending["action"], "operation": pending.get("operation_id"),
+              "request": pending.get("request_id"), "fingerprint": pending.get("fingerprint"),
+              "pending_since": pending.get("created_at"), "refusal": state.get("refusal"),
+              "receipt_dispatch": receipt.get("dispatch"),
+              "readback": {"status": view.status, "owner": view.owner, "last": view.last, "profile": view.profile},
+              "unchanged": unchanged and not receipt.get("dispatch"), "cleared": False}
+    if clear:
+        if not report["unchanged"]:
+            raise Hold("Native readback does not prove the intent left Orca unchanged")
+        ledger.save("task", task.key, dict(state, pending=None, status="paused", refusal=None,
+                                           reason="operator_cleared_after_readback", cleared=pending), clock())
+        report["cleared"] = True
+    return report
+
+
 def public_state(task, result):
     return {"preset": task.preset, **{key: result[key] for key in
             ("status", "profile", "desired", "reason") if key in result}}
@@ -263,7 +302,8 @@ def bot_report(binding, state, view, ledger, authority):
             "checkpoint": (view.checkpoint if view else None) or fenced.get("checkpoint"),
             "adopted": (view.adopted if view else None) or state.get("adopted"), "fenced": fenced.get("source"),
             "action": (state.get("pending") or {}).get("action"), "next_eligible": target,
-            "history": history}
+            "refusal": state.get("refusal"), "pending_operation": pending.get("operation_id"),
+            "pending_request": pending.get("request_id"), "history": history}
 
 
 def bind_bot_ledger(directory, ledger):
@@ -314,7 +354,8 @@ def supervised_report(binding, state, view, ledger):
             "surface": view.surface if view else None,
             "checkpoint": view.checkpoint if view else None,
             "adopted": (view.adopted if view else None) or state.get("adopted"),
-            "action": pending.get("action"),
+            "action": pending.get("action"), "refusal": state.get("refusal"),
+            "pending_operation": pending.get("operation_id"), "pending_request": pending.get("request_id"),
             "history": recent_events(ledger.db, task.key)}
 
 
@@ -412,6 +453,19 @@ def run(args, emit):
             raise Hold("Supervisor history requires a private regular ledger file")
         with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as db:
             emit(recent_events(db))
+        return
+    if args.command == "supervised-resolve":
+        if not args.state:
+            raise Hold("Select the existing private supervisor state directory")
+        bindings = {b.task.key: b for b in read_enrollment(args.enrollment, hold_conflicts=True)}
+        if args.task not in bindings:
+            raise Hold("The task is not in this enrollment")
+        ledger = Journal(args.state)
+        try:
+            emit(resolve_pending(ledger, NativeOrca(tuple(bindings.values())), bindings[args.task],
+                                 time.time, args.clear))
+        finally:
+            ledger.close()
         return
     if args.command == "supervised-spec":
         objective = args.objective_file.read_text().strip()

@@ -330,6 +330,7 @@ function protection(t) {
   if (t.reason === "native_ownership_unverified") return "Held · ownership unverified";
   if (t.reason === "worktree_reserved_by_other_writer") return "Held · worktree reserved by another enrolled writer";
   if (t.reason === "worktree_enrolled_twice") return "Held · worktree enrolled for more than one task";
+  if (t.reason === "native_refused") return "Held · Orca refused the operation; review with supervised-resolve";
   if (t.action) return "Handoff pending · verifying " + t.action;
   if (t.authority === "owning_coordinator" && t.owner)
     return t.checkpoint_ready ? "Protected at checkpoint" : "Watching · waiting for a safe checkpoint";

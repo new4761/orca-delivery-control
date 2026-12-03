@@ -83,6 +83,16 @@ class UncertainMutation(Hold):
         self.request_id = id_
 
 
+class NativeRefusal(Hold):
+    """Orca rejected a worker mutation with an error code and no admitted request ID.
+
+    The intent is still kept: only native readback or an operator can resolve it.
+    """
+    def __init__(self, message, code):
+        super().__init__(message)
+        self.code = code
+
+
 def orca_command(*args, timeout=12, current_caller=False):
     # The controller runs as the local coordinator without adopting an agent's capability.
     selector = () if args == ("account", "list") else ("--environment", "local")
@@ -102,6 +112,10 @@ def orca_command(*args, timeout=12, current_caller=False):
             if native_id and args[:2] in (("orchestration", "worker-stop"), ("orchestration", "worker-start")):
                 raise UncertainMutation(native_id)
             if isinstance(code, str) and re.fullmatch(r"[a-zA-Z_]{1,60}", code):
+                refused = (args[:2] in (("orchestration", "worker-stop"), ("orchestration", "worker-start"))
+                           and (reply.get("error") or {}).get("code") == code)
+                if refused:
+                    raise NativeRefusal(f"Orca {args[0]} {args[1]}: {code}", code)
                 raise Hold(f"Orca {args[0]} {args[1]}: {code}")
             raise Hold("Orca did not confirm the native operation")
         runtime = reply["_meta"]["runtimeId"]
@@ -481,7 +495,8 @@ class NativeOrca:
         if task_runtime != coordinator_runtime:
             raise Hold("Orca restarted before dispatch")
         args += ["--from", coordinator]
-        orca_command("orchestration", "worker-start", *args, timeout=90)
+        receipt, _ = orca_command("orchestration", "worker-start", *args, timeout=90)
+        return native_receipt("start", receipt)
 
     def probe(self, profile):
         policy = {"five_hour": "failover", "weekly": "failover"}

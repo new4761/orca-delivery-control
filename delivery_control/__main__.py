@@ -143,7 +143,7 @@ def main():
     args = parse()
     try:
         if args.command in ("supervised-spec", "supervised-checkpoint", "supervised-serve", "supervised-history",
-                            "supervised-enroll"):
+                            "supervised-enroll", "supervised-resolve"):
             supervisor_cli.run(args, emit)
             return
         if args.command == "bot-team-plan":
