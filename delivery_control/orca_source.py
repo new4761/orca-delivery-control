@@ -1,9 +1,16 @@
 """Verify a supervised source on this Mac using Orca's public CLI."""
 
 import json
+import re
 import subprocess
 
 from .store import Hold
+
+
+# Orca adds this exact warning to every nonfinal worker-list page. It is the only
+# warning a history reader may accept, and only on a page that reports more history.
+PAGINATION_WARNING = re.compile(r"Showing \d+ of \d+ Dispatches, newest first; more are on later pages\. "
+                                r"Follow page\.nextCursor with --cursor\.")
 
 
 def read(*args):
@@ -63,29 +70,54 @@ def verify(dispatch_id, provider):
                                           and task.get("status") == "failed" for task in tasks.get("tasks", [])):
         raise Hold("The exact Orca task is no longer failed in its original run")
 
-    cursor = None
-    seen = set()
     matched = False
+    for row in worker_history(read, run_id, runtime):
+        if row.get("runId") != run_id or row.get("taskId") != task_id:
+            continue
+        if row.get("dispatchId") == dispatch_id:
+            if matched or row.get("dispatchStatus") != "failed" or row.get("terminalState") != "released":
+                raise Hold("The source dispatch changed during verification")
+            matched = True
+        elif (not matched or row.get("dispatchStatus") not in ("failed", "completed")
+              or row.get("terminalState") != "released"):
+            raise Hold("The Orca task has another dispatch that could own its work")
+    if not matched:
+        raise Hold("Orca could not locate the dispatch in the complete worker history")
+    return {"status": "source_exited", "provider": provider}
+
+
+def worker_history(reader, run, runtime):
+    """Yield every worker row of one run, reading each worker-list page exactly once.
+
+    A page is accepted only from the same runtime and run scope. Its warnings must be
+    empty, or Orca's fixed pagination warning on a page that reports more history with a
+    new cursor. Any other warning, a repeated or missing cursor, or a malformed page holds.
+    """
+    cursor, seen = None, set()
     while True:
         options = ["--cursor", cursor] if cursor else []
-        listing, listing_runtime = read("worker-list", "--run", run_id, "--include-remote", *options)
-        if (listing_runtime != runtime or listing.get("warnings") not in (None, [])
-                or (listing.get("scope") or {}).get("run") != run_id):
-            raise Hold("Orca could not verify the complete worker history for this task")
-        for row in listing["workers"]:
-            if row.get("runId") != run_id or row.get("taskId") != task_id:
-                continue
-            if row.get("dispatchId") == dispatch_id:
-                if matched or row.get("dispatchStatus") != "failed" or row.get("terminalState") != "released":
-                    raise Hold("The source dispatch changed during verification")
-                matched = True
-            elif (not matched or row.get("dispatchStatus") not in ("failed", "completed")
-                  or row.get("terminalState") != "released"):
-                raise Hold("The Orca task has another dispatch that could own its work")
-        page = listing["page"]
-        if page.get("hasMore") is False and matched:
-            return {"status": "source_exited", "provider": provider}
-        cursor = page.get("nextCursor")
-        if page.get("hasMore") is not True or not cursor or cursor in seen:
-            raise Hold("Orca could not locate the dispatch in the complete worker history")
-        seen.add(cursor)
+        listing, page_runtime = reader("worker-list", "--run", run, "--include-remote", *options)
+        listing = listing if isinstance(listing, dict) else {}
+        page = listing.get("page")
+        workers = listing.get("workers")
+        warnings = listing.get("warnings")
+        warnings = [] if warnings is None else warnings
+        if (page_runtime != runtime or (listing.get("scope") or {}).get("run") != run
+                or not isinstance(page, dict) or type(page.get("hasMore")) is not bool
+                or not isinstance(workers, list) or not isinstance(warnings, list)):
+            raise Hold("Orca could not verify the complete worker history")
+        more = page["hasMore"]
+        if warnings and not (more and all(isinstance(text, str) and PAGINATION_WARNING.fullmatch(text)
+                                          for text in warnings)):
+            raise Hold("Orca could not verify the complete worker history")
+        following = page.get("nextCursor")
+        if more and (not isinstance(following, str) or not following or following in seen):
+            raise Hold("Orca returned an incomplete worker history")
+        for row in workers:
+            if not isinstance(row, dict):
+                raise Hold("Orca could not verify the complete worker history")
+            yield row
+        if not more:
+            return
+        seen.add(following)
+        cursor = following

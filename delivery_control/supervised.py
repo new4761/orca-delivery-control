@@ -128,26 +128,15 @@ def exact_worker(run, task, dispatch_id, provider, plan, runtime):
 
 
 def task_attempts(run, task_id, runtime, *, reader=None, verify_older=False):
-    reader = reader or orca_source.read
-    cursor, seen, attempts = None, set(), []
-    while True:
-        options = ["--cursor", cursor] if cursor else []
-        result, page_runtime = reader("worker-list", "--run", run, "--include-remote", *options)
-        require(page_runtime == runtime and result.get("warnings") in (None, [])
-                and (result.get("scope") or {}).get("run") == run, "Could not verify complete Orca worker history")
-        for row in result["workers"]:
-            if row.get("runId") != run or row.get("taskId") != task_id:
-                continue
-            if verify_older and attempts:
-                require(row.get("dispatchStatus") == "failed" and row.get("terminalState") == "released",
-                        "Another dispatch for the enrolled task is still live or retained")
-            attempts.append(row.get("dispatchId"))
-        page = result["page"]
-        if page.get("hasMore") is False:
-            return attempts
-        cursor = page.get("nextCursor")
-        require(page.get("hasMore") is True and cursor and cursor not in seen, "Incomplete Orca worker history")
-        seen.add(cursor)
+    attempts = []
+    for row in orca_source.worker_history(reader or orca_source.read, run, runtime):
+        if row.get("runId") != run or row.get("taskId") != task_id:
+            continue
+        if verify_older and attempts:
+            require(row.get("dispatchStatus") == "failed" and row.get("terminalState") == "released",
+                    "Another dispatch for the enrolled task is still live or retained")
+        attempts.append(row.get("dispatchId"))
+    return attempts
 
 
 def running(record):
