@@ -1,4 +1,32 @@
 // Quota observations are scoped by an adapter. An unverified or stale row cannot supply capacity.
+
+// The pooled provider bucket is the probe scope. A verified deployment revision is used
+// only when its account exposes no shared bucket.
+export function probeScopes(account, deploymentScope) {
+  return account.buckets.length ? account.buckets.map(bucket => "bucket:" + bucket) : [deploymentScope];
+}
+
+const scopeKey = /^(bucket:[a-z][a-z0-9_.-]{0,79}|deployment:[a-z][a-z0-9_.-]{0,79}:[1-9][0-9]{0,15})$/;
+
+// Earlier releases prefixed each probe key with its route ID, which gave every route its
+// own budget for the same bucket. Fold those records onto the shared scope, keeping the
+// latest deadline. A record that cannot be attributed to one scope holds every probe for
+// one cooldown instead of being dropped.
+export function migrateProbes(probes, now, cooldown) {
+  const merged = {};
+  let holdUntil = 0;
+  for (const [key, value] of Object.entries(probes ?? {})) {
+    const scope = scopeKey.test(key) ? key : key.includes(":") ? key.slice(key.indexOf(":") + 1) : null;
+    const deadline = Number.isFinite(value) ? value : now + cooldown;
+    if (!scope || !scopeKey.test(scope)) {
+      holdUntil = Math.max(holdUntil, now + cooldown);
+      continue;
+    }
+    merged[scope] = Math.max(merged[scope] ?? 0, deadline);
+  }
+  return { probes: merged, holdUntil };
+}
+
 export function selectCandidate({ policy, observations, probeUsed, now, role, supported, prefer }) {
   const decisions = [];
   const waitUntil = [];
@@ -34,9 +62,9 @@ export function selectCandidate({ policy, observations, probeUsed, now, role, su
     if (!available) {
       const unknown = candidate.unknown ?? policy.route.unknown;
       if (unknown === "skip") { note("unknown quota; skipped"); continue; }
-      // A shared bucket consumes one probe slot even across different sessions and deployments.
-      const probeKeys = (account.buckets.length ? account.buckets.map(bucket => "bucket:" + bucket) : [deploymentScope])
-        .map(scope => policy.route.id + ":" + scope);
+      // One probe slot per quota scope and cooldown, shared by every route, session and
+      // deployment that draws on it. The route's own policy only decides whether it may probe.
+      const probeKeys = probeScopes(account, deploymentScope);
       if (unknown === "hold" || probeKeys.some(probeUsed)) {
         note("unknown quota; held");
         return { mode: "waiting", reason: "Waiting for a fresh quota observation.", decisions };

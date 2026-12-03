@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { archive, configure, defaults, find, id, resolve, revision } from "./registry.mjs";
-import { selectCandidate } from "./route-selection.mjs";
+import { migrateProbes, selectCandidate } from "./route-selection.mjs";
 
 const stateKey = "delivery-control-session-routing-v1";
 const contextAge = 4 * 60 * 60 * 1000;
@@ -47,13 +47,19 @@ export function createSessionRouting({ storage, configurationOnly = false, adapt
   const adapterKind = configurationOnly ? "supervisor" : adapter.kind ?? "fixture";
   let queue = Promise.resolve();
   const initial = () => ({ schema: 1, config: structuredClone(defaults), sessions: [], journal: [],
-    observations: [], probes: {}, legacy: null });
+    observations: [], probes: {}, probeScheme: 2, probeHold: 0, legacy: null });
   function transaction(action) {
     const job = queue.then(async () => {
       const state = await storage.get(stateKey) ?? initial();
       if (state.schema !== 1) throw Error("Routing store version is unsupported.");
+      let migrated = false;
+      if (state.probeScheme !== 2) {
+        const { probes, holdUntil } = migrateProbes(state.probes, now(), probeCooldown);
+        Object.assign(state, { probes, probeScheme: 2, probeHold: Math.max(state.probeHold ?? 0, holdUntil) });
+        migrated = true;
+      }
       const result = await action(state);
-      if (result.write) await storage.set(stateKey, state);
+      if (result.write || migrated) await storage.set(stateKey, state);
       return result.output;
     });
     queue = job.catch(() => {});
@@ -182,7 +188,8 @@ export function createSessionRouting({ storage, configurationOnly = false, adapt
       try {
         selection = selectCandidate({ policy: resolve(state.config, session.workflow, slot.role),
           role: slot.role, observations: state.observations, now: now(), prefer: slot.preference,
-          probeUsed: key => state.probes[key] > now(), supported: kind => kind === adapterKind });
+          probeUsed: key => state.probes[key] > now() || (state.probeHold ?? 0) > now(),
+          supported: kind => kind === adapterKind });
       } catch (error) {
         selection = { mode: "held", reason: error.message, decisions: [] };
       }
