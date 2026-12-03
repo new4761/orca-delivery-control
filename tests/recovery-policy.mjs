@@ -117,16 +117,55 @@ test("Stay leaves an eligible incumbent alone", async () => {
   await assert.rejects(s.api.failback({ ...await s.args("one"), approve: true }), /No failback is waiting/);
 });
 
-test("an incomplete fence prevents the switch and keeps the incumbent", async () => {
-  const s = await setup({ quiesce: async () => false });
+test("an incomplete fence keeps the checkpoint and the incumbent until the fence is verified", async () => {
+  let fenceWorks = false;
+  const s = await setup({ quiesce: async (receipt, base) => fenceWorks && base.quiesce(receipt) });
   await single(s, "safe");
   await s.onFallback("one");
   await s.observe("primary", "available");
   s.advance(failbackDwell);
-  await assert.rejects(s.checkpoint("one"), /could not be fenced/);
-  const slot = await s.slot("one");
-  assert.equal(slot.attempt.deployment, "fallback");
-  assert.equal(slot.phase, "active");
+  const result = await s.checkpoint("one", "single", "boundary-b");
+  assert.equal(result.returned, false);
+  assert.match(result.reason, /not yet fenced/);
+  let slot = await s.slot("one");
+  // The checkpoint and the fence intent are durable; the incumbent is not replaced.
+  assert.equal(slot.checkpoint.boundary, "boundary-b");
+  assert.deepEqual([slot.phase, slot.attempt.deployment, slot.fenceIntent.reason], ["fencing", "fallback", "failback"]);
+  assert.ok((await s.api.read()).watchdog.due.some(item => item.reason === "executor fence"));
+  await assert.rejects(s.api.dispatch(await s.args("one")), /cannot dispatch/);
+  // Verifying the fence later completes the same return.
+  fenceWorks = true;
+  await s.api.recover(await s.args("one"));
+  slot = await s.slot("one");
+  assert.deepEqual([slot.phase, slot.preference], ["handoff", "primary"]);
+  assert.equal(await s.api.dispatch(await s.args("one")), "active");
+  assert.equal((await s.slot("one")).attempt.deployment, "primary");
+});
+
+test("Manual approval applies only to the stage that was shown", async () => {
+  const s = await setup();
+  await s.save("deployment", { id: "middle", model: "custom/middle", account: "account-b", host: "fixture-host",
+    efforts: ["high"], capabilities: skills });
+  await s.save("route", { id: "three", recovery: "manual", unknown: "hold", retryLimit: 1, instructions: "", candidates: [
+    { deployment: "primary", revision: 1, effort: "high", enabled: true },
+    { deployment: "middle", revision: 1, effort: "high", enabled: true },
+    { deployment: "fallback", revision: 1, effort: "high", enabled: true }] });
+  await s.save("workflow", { id: "flow3", mode: "single", single: { route: "three", revision: 1 } });
+  await s.api.assign({ id: "m", label: "m", workflow: { id: "flow3", revision: 1 }, task: "t-m", worktree: "w-m", fixture: true });
+  await s.observe("primary", "unavailable");
+  await s.observe("middle", "unavailable");
+  await s.observe("fallback", "available");
+  await s.api.dispatch(await s.args("m"));
+  await s.observe("middle", "available");
+  s.advance(failbackDwell);
+  assert.equal((await s.checkpoint("m")).target, "middle");
+  // Before approval, a higher stage recovers. Approving must not silently move there.
+  await s.observe("primary", "available");
+  const again = await s.api.failback({ ...await s.args("m"), approve: true });
+  assert.deepEqual([again.returned, again.target, again.reason], [false, "primary", "the eligible stage changed; approve again"]);
+  assert.equal((await s.slot("m")).phase, "active");
+  const approved = await s.api.failback({ ...await s.args("m"), approve: true });
+  assert.deepEqual(approved, { returned: true, policy: "manual", target: "primary" });
 });
 
 test("an edit after pinning does not change the assigned revision's policy", async () => {

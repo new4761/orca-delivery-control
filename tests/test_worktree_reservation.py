@@ -95,8 +95,42 @@ class WorktreeReservationTests(unittest.TestCase):
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         os.write(fd, b"not json")
         os.close(fd)
-        with self.assertRaisesRegex(Hold, "unreadable writer reservation"):
+        with self.assertRaisesRegex(Hold, "unreadable writer reservation") as raised:
             reservation.claim(self.binding("a"), self.root / "ledger")
+        self.assertNotIsInstance(raised.exception, reservation.ReservedByOther)
+        journal = Journal(self.root / "ledger")
+        self.addCleanup(journal.close)
+        state, admitted = supervisor_cli.reconcile_reserved(
+            Supervisor(journal, SharedOrca(), lambda: 1000), self.root / "ledger", self.binding("a"), set())
+        self.assertEqual((admitted, state["reason"]), (False, "worktree_reservation_unverified"))
+
+    def test_interrupted_claim_leaves_no_partial_marker(self):
+        # A crash before the link leaves only a temporary file, which never counts as a claim.
+        path = reservation.marker_path(self.tree)
+        stray = path.parent / ".delivery-control-writer.crashed"
+        stray.write_text("")
+        reservation.claim(self.binding("a"), self.root / "ledger")
+        self.assertEqual(json.loads(path.read_text())["task"], "a")
+        self.assertEqual(oct(path.stat().st_mode & 0o777), "0o600")
+
+    def test_missing_git_directory_is_unverified_not_free(self):
+        plain = self.root / "plain"
+        plain.mkdir()
+        journal = Journal(self.root / "ledger")
+        self.addCleanup(journal.close)
+        orca = SharedOrca()
+        state, admitted = supervisor_cli.reconcile_reserved(
+            Supervisor(journal, orca, lambda: 1000), self.root / "ledger", self.binding("a", plain), set())
+        self.assertEqual((admitted, state["reason"]), (False, "worktree_reservation_unverified"))
+        self.assertEqual(orca.effects, [])
+
+    def test_completed_tasks_do_not_conflict_or_block_re_enrollment(self):
+        journal = Journal(self.root / "ledger")
+        self.addCleanup(journal.close)
+        old, new = self.binding("old"), self.binding("new")
+        self.assertEqual(supervisor_cli.open_conflicts(journal, (old, new)), {"old", "new"})
+        journal.save("task", "old", {"status": "completed"})
+        self.assertEqual(supervisor_cli.open_conflicts(journal, (old, new)), set())
 
     def test_two_ledgers_start_at_most_once_until_completion(self):
         orca = SharedOrca()
@@ -187,11 +221,20 @@ class WorktreeReservationTests(unittest.TestCase):
         bucket = data / "bot-supervised"
         bucket.mkdir(parents=True, mode=0o700)
         path = bucket / "enrollment.json"
+        link = self.root / "tree-link"
+        link.symlink_to(self.tree)
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w") as stream:
-            json.dump({"schema": 2, "tasks": [{"task": "a", "worktree": str(self.tree)}]}, stream)
+            json.dump({"schema": 2, "tasks": [{"task": "a", "worktree": str(link), "worktree_id": "wt-1"}]}, stream)
+        # Another spelling of the same directory, or the same Orca worktree ID, is the same worktree.
         self.assertEqual(supervisor_cli.enrolled_elsewhere(data, self.tree), ("bot-supervised", "a"))
-        self.assertIsNone(supervisor_cli.enrolled_elsewhere(data, self.other_tree))
+        self.assertEqual(supervisor_cli.enrolled_elsewhere(data, self.other_tree, "wt-1"), ("bot-supervised", "a"))
+        self.assertIsNone(supervisor_cli.enrolled_elsewhere(data, self.other_tree, "wt-2"))
+        # A task its ledger recorded as completed no longer blocks a new enrollment.
+        journal = Journal(bucket / "ledger")
+        journal.save("task", "a", {"status": "completed"})
+        journal.close()
+        self.assertIsNone(supervisor_cli.enrolled_elsewhere(data, self.tree))
 
 
 if __name__ == "__main__":

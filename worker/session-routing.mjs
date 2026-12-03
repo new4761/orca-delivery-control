@@ -46,11 +46,12 @@ export function fixtureAdapter(storage) {
 
 // Rows written before fixture isolation (v0.8.0 could record a native launch as a
 // fixture) stay visible but read-only: a non-fixture row, a receipt the fixture executor
-// did not issue, or an unresolved intent without this controller's adapter marker.
+// did not issue, or an intent marked for another adapter. An older fixture intent
+// without a marker can still be reconciled against the fixture executor.
 export function historicalSession(session) {
   return session.fixture !== true || session.roles.some(slot =>
     (slot.attempt && !String(slot.attempt.attempt ?? "").startsWith("fixture-")) ||
-    (slot.intent && slot.intent.adapter !== "fixture"));
+    (slot.intent && slot.intent.adapter !== undefined && slot.intent.adapter !== "fixture"));
 }
 
 const nativeBlocker = "Native launches run through Orca. Per-launch provider/account, Fast mode and permission mode are not exposed by Orca's public launch API; Orca's own settings apply. A launch receipt alone does not prove context transfer.";
@@ -95,12 +96,12 @@ export function createSessionRouting({ storage, configurationOnly = false, adapt
   const audit = (state, session, slot, type, details = {}) => {
     state.journal.push({ at: now(), session: session.id, role: slot.role, type, ...details });
   };
-  const selected = (state, input) => {
+  const selected = (state, input, readback = false) => {
     const session = find(state.sessions, input.session);
     const slot = session?.roles.find(row => row.role === input.role);
     if (!slot) throw Error("Choose an assigned session and role.");
     if (session.terminal) throw Error("This session is closed.");
-    if (historicalSession(session)) throw Error("This session was recorded before fixture isolation and is read-only pending review.");
+    if (!readback && historicalSession(session)) throw Error("This session was recorded before fixture isolation and is read-only pending review.");
     if (slot.epoch !== input.epoch) throw Error("Ownership changed. Reload the session.");
     return { session, slot };
   };
@@ -238,7 +239,8 @@ export function createSessionRouting({ storage, configurationOnly = false, adapt
   }
 
   async function reconcile(input) {
-    const intent = await transaction(async state => ({ output: selected(state, input).slot.intent }));
+    // Reconciliation is readback against the fixture executor, so it is allowed on historical rows.
+    const intent = await transaction(async state => ({ output: selected(state, input, true).slot.intent }));
     if (!intent) throw Error("There is no unresolved launch.");
     return finish(intent.session, intent.role, intent.id, await adapter.reconcile(intent));
   }
@@ -263,7 +265,7 @@ export function createSessionRouting({ storage, configurationOnly = false, adapt
     slot.wait = null;
   });
 
-  const checkpoint = change(async (state, input) => {
+  const saveCheckpoint = change(async (state, input) => {
     const { session, slot } = selected(state, input);
     if (slot.phase !== "active") throw Error("Only an active role can checkpoint.");
     if (!id(input.boundary)) throw Error("Enter a checkpoint boundary ID.");
@@ -271,8 +273,24 @@ export function createSessionRouting({ storage, configurationOnly = false, adapt
       epoch: slot.epoch, savedAt: now(), boundary: input.boundary, wait: slot.wait ?? null };
     audit(state, session, slot, "checkpoint saved", { checkpoint: slot.checkpoint.id });
     // A saved checkpoint is the proven boundary where the pinned recovery policy applies.
-    return returnToRank(state, session, slot, false);
+    return planReturn(state, session, slot, false);
   });
+
+  async function checkpoint(input) {
+    const decision = await saveCheckpoint(input);
+    return decision.fencing ? completeReturn(input, decision) : decision;
+  }
+
+  // The checkpoint and fence intent are already durable. A failed fence leaves the role
+  // in "fencing" on its current stage until the fence is verified, as with recover().
+  async function completeReturn(input, { policy, target }) {
+    try {
+      await finishFence(input);
+    } catch {
+      return { returned: false, policy, target, reason: "old executor not yet fenced; verify the fence to continue" };
+    }
+    return { returned: true, policy, target };
+  }
 
   // The first higher-ranked enabled stage with fresh, verified availability on its own
   // deployment scope and no current cooldown or blocker on any of its scopes.
@@ -293,9 +311,10 @@ export function createSessionRouting({ storage, configurationOnly = false, adapt
     return { route, target: null };
   }
 
-  // Apply the pinned route revision's recovery policy at a proven checkpoint boundary.
-  // Stay never moves; Manual needs explicit approval at the boundary; Safe moves once.
-  async function returnToRank(state, session, slot, approved) {
+  // Decide the pinned route revision's recovery policy at a proven checkpoint boundary.
+  // Stay never moves; Manual needs approval for this boundary and target; Safe moves once.
+  // A qualifying return only records a fence intent here; finishFence does the fencing.
+  function planReturn(state, session, slot, approved) {
     const time = now();
     const { route, target } = higherRanked(state, session, slot, time);
     const policy = route.recovery ?? "stay";
@@ -310,27 +329,30 @@ export function createSessionRouting({ storage, configurationOnly = false, adapt
       return hold("no proven checkpoint boundary");
     }
     if (time - slot.ownedAt < failbackDwell) return hold("failback cooldown");
-    if (policy === "manual" && !approved) {
+    const pending = slot.failbackPending;
+    if (policy === "manual" && (!approved || pending?.checkpoint !== slot.checkpoint.id || pending?.target !== target)) {
       slot.failbackPending = { target, checkpoint: slot.checkpoint.id, at: time };
       audit(state, session, slot, "failback awaiting approval", { target, checkpoint: slot.checkpoint.id });
-      return { returned: false, policy, reason: "awaiting approval", target };
+      return { returned: false, policy, target,
+        reason: approved ? "the eligible stage changed; approve again" : "awaiting approval" };
     }
-    if (policy === "manual" && slot.failbackPending?.checkpoint !== slot.checkpoint.id) {
-      return hold("approval belongs to an earlier boundary");
-    }
-    if (!await adapter.quiesce(slot.attempt)) throw Error("The old executor could not be fenced.");
-    audit(state, session, slot, "executor fenced", { checkpoint: slot.checkpoint.id, reason: "failback " + policy, target });
-    Object.assign(slot, { preference: target, attempt: null, transient: null, failbackPending: null, phase: "handoff",
-      reason: "Returning to a recovered higher-ranked stage from the saved checkpoint." });
-    return { returned: true, policy, target };
+    Object.assign(slot, { fenceIntent: { reason: "failback", target, seconds: null }, phase: "fencing",
+      failbackPending: null, reason: "Waiting for proof the old executor cannot act before returning to a higher-ranked stage." });
+    audit(state, session, slot, "fence intent", { checkpoint: slot.checkpoint.id, reason: "failback " + policy, target });
+    return { fencing: true, policy, target };
   }
 
-  const failback = change(async (state, input) => {
+  const approveReturn = change(async (state, input) => {
     const { session, slot } = selected(state, input);
     if (input.approve !== true) throw Error("Approve the return at the saved checkpoint.");
     if (!slot.failbackPending) throw Error("No failback is waiting for approval.");
-    return returnToRank(state, session, slot, true);
+    return planReturn(state, session, slot, true);
   });
+
+  async function failback(input) {
+    const decision = await approveReturn(input);
+    return decision.fencing ? completeReturn(input, decision) : decision;
+  }
 
   async function recover(input) {
     await beginFence(input);
@@ -371,8 +393,8 @@ export function createSessionRouting({ storage, configurationOnly = false, adapt
     input = slot.fenceIntent;
     const { route, candidates } = resolve(state.config, session.workflow, slot.role);
     if (!await adapter.quiesce(slot.attempt)) throw Error("The old executor could not be fenced.");
-    const same = input.reason !== "quota";
-    slot.preference = same ? slot.attempt.deployment : null;
+    const same = !["quota", "failback"].includes(input.reason);
+    slot.preference = input.reason === "failback" ? input.target : same ? slot.attempt.deployment : null;
     if (input.reason === "transient") {
       const candidate = candidates.find(row => row.deployment.id === slot.attempt.deployment);
       const scope = "deployment:" + candidate.deployment.id + ":" + candidate.deployment.revision;
@@ -398,10 +420,12 @@ export function createSessionRouting({ storage, configurationOnly = false, adapt
 
   const retire = change(async (state, input) => {
     const session = find(state.sessions, input.session);
+    const historical = session && historicalSession(session);
     if (!session || session.terminal || session.revision !== input.previous ||
-        session.roles.some(slot => slot.intent || slot.attempt)) throw Error("Resolve or fence all executors before closing the session.");
+        (!historical && session.roles.some(slot => slot.intent || slot.attempt))) throw Error("Resolve or fence all executors before closing the session.");
+    // Closing a historical record is an acknowledgement only: its receipts stay as recorded.
     session.terminal = true;
-    for (const slot of session.roles) audit(state, session, slot, "session closed");
+    for (const slot of session.roles) audit(state, session, slot, historical ? "historical record closed" : "session closed");
   });
 
   const migrate = change(async state => {

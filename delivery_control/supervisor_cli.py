@@ -100,7 +100,7 @@ def read_enrollment(path, *, hold_conflicts=False):
     return tuple(bindings)
 
 
-HELD_REASONS = {"worktree_enrolled_twice", "worktree_reserved_by_other_writer"}
+HELD_REASONS = {"worktree_enrolled_twice", "worktree_reserved_by_other_writer", "worktree_reservation_unverified"}
 
 
 def reconcile_reserved(controller, ledger, binding, conflicts):
@@ -116,8 +116,11 @@ def reconcile_reserved(controller, ledger, binding, conflicts):
     if recorded.get("status") != "completed":
         try:
             reservation.claim(binding, ledger)
-        except Hold:
+        except reservation.ReservedByOther:
             return {"status": "paused", "reason": "worktree_reserved_by_other_writer"}, False
+        except (Hold, OSError):
+            # Git directory unavailable or an unreadable marker: never treat as free.
+            return {"status": "paused", "reason": "worktree_reservation_unverified"}, False
     reconciled = controller.reconcile(task)
     if reconciled.get("status") == "completed":
         try:
@@ -125,6 +128,12 @@ def reconcile_reserved(controller, ledger, binding, conflicts):
         except Hold:
             pass  # A later pass retries; completion never re-admits another writer early.
     return reconciled, True
+
+
+def open_conflicts(ledger, bindings):
+    """Worktree conflicts among the tasks this ledger has not recorded as completed."""
+    return reservation.worktree_conflicts(
+        [b for b in bindings if (ledger.get("task", b.task.key) or {}).get("status") != "completed"])
 
 
 def held_report(binding, state):
@@ -228,13 +237,16 @@ def resolve_pending(ledger, adapter, binding, clock, clear=False):
     else:
         unchanged = view.status == "dispatched" and view.owner == pending.get("source") == view.last
     receipt = state.get(pending["action"] + "_receipt") or {}
+    # Orca admitted a request it has not yet reported on: the effect may still land.
+    admitted = bool(pending.get("request_id")) and not receipt
     report = {"task": task.key, "status": state.get("status"), "reason": state.get("reason"),
               "action": pending["action"], "operation": pending.get("operation_id"),
               "request": pending.get("request_id"), "fingerprint": pending.get("fingerprint"),
               "pending_since": pending.get("created_at"), "refusal": state.get("refusal"),
               "receipt_dispatch": receipt.get("dispatch"),
               "readback": {"status": view.status, "owner": view.owner, "last": view.last, "profile": view.profile},
-              "unchanged": unchanged and not receipt.get("dispatch"), "cleared": False}
+              "admitted_request_unresolved": admitted,
+              "unchanged": unchanged and not receipt.get("dispatch") and not admitted, "cleared": False}
     if clear:
         if not report["unchanged"]:
             raise Hold("Native readback does not prove the intent left Orca unchanged")
@@ -359,15 +371,29 @@ def supervised_report(binding, state, view, ledger):
             "history": recent_events(ledger.db, task.key)}
 
 
-def enrolled_elsewhere(data_root, tree):
-    """Return the task already enrolled for this exact worktree in either resident bucket."""
+def ledger_status(bucket, task):
+    """Read one task's recorded status from a bucket's ledger without locking or writing it."""
+    database = bucket / "ledger" / "supervisor.sqlite3"
+    if not database.exists():
+        return None
+    with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as db:
+        row = db.execute("SELECT state FROM task WHERE key=?", (task,)).fetchone()
+    return json.loads(row[0]).get("status") if row else None
+
+
+def enrolled_elsewhere(data_root, tree, worktree_id=None):
+    """Return an unfinished task already enrolled for this worktree in either resident bucket."""
     for bucket in ("supervised", "bot-supervised"):
         path = data_root / bucket / "enrollment.json"
         if not path.exists():
             continue
         document = json.loads(read_private(path, 262_144))
         for item in document.get("tasks") or []:
-            if isinstance(item, dict) and item.get("worktree") == str(tree):
+            if not isinstance(item, dict) or not isinstance(item.get("worktree"), str):
+                continue
+            same = (os.path.realpath(item["worktree"]) == os.path.realpath(tree)
+                    or (worktree_id is not None and item.get("worktree_id") == worktree_id))
+            if same and ledger_status(data_root / bucket, item.get("task")) != "completed":
                 return bucket, item.get("task")
     return None
 
@@ -390,13 +416,13 @@ def enroll_supervised(args):
             "enrollment_path": str(supervised_dir / "enrollment.json"),
             "checkpoint_directory": str(checkpoint_dir), "profiles": profiles,
         }
-    if enrolled_elsewhere(supervised_dir.parent, tree):
-        raise Hold("This worktree already has an enrolled task. Remove that enrollment before adding another")
     current, _ = orca_command("worktree", "show", "--worktree", f"path:{tree}")
     wt = current.get("worktree") or {}
     worktree_id = label(wt.get("id"))
     if wt.get("hostId") != "local" or wt.get("isArchived") or wt.get("isBare"):
         raise Hold("The worktree must be an active local Orca worktree")
+    if enrolled_elsewhere(supervised_dir.parent, tree, worktree_id):
+        raise Hold("This worktree already has an unfinished enrolled task. Finish or remove it before adding another")
     ensure_private_dir(supervised_dir)
     ensure_private_dir(supervised_dir / "checkpoints")
     checkpoint_dir = ensure_private_dir(checkpoint_dir)
@@ -478,7 +504,6 @@ def run(args, emit):
     if args.report and not args.once:
         raise Hold("--report requires --once")
     bindings = read_enrollment(args.enrollment, hold_conflicts=True)
-    conflicts = reservation.worktree_conflicts(bindings)
     if args.bot_only and not all(b.bot for b in bindings):
         raise Hold("The Bot supervisor requires schema 2 dispatch enrollments")
     adapter = ReportingOrca(bindings) if args.report else NativeOrca(bindings)
@@ -501,6 +526,7 @@ def run(args, emit):
         raise Hold("Applied enrollments require a dedicated coordinator pane for each task")
     ledger = Journal(args.state)
     controller = Supervisor(ledger, adapter, time.time)
+    conflicts = open_conflicts(ledger, bindings)
     last = {}
     try:
         for binding in bindings:

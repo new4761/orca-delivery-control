@@ -332,6 +332,7 @@ function protection(t) {
   if (t.reason === "native_ownership_unverified") return "Held · ownership unverified";
   if (t.reason === "worktree_reserved_by_other_writer") return "Held · worktree reserved by another enrolled writer";
   if (t.reason === "worktree_enrolled_twice") return "Held · worktree enrolled for more than one task";
+  if (t.reason === "worktree_reservation_unverified") return "Held · worktree reservation could not be verified";
   if (t.reason === "native_refused") return "Held · Orca refused the operation; review with supervised-resolve";
   if (t.action) return "Handoff pending · verifying " + t.action;
   if (t.authority === "owning_coordinator" && t.owner)
@@ -344,6 +345,7 @@ function workerState(t) {
   if (t.reason === "native_ownership_unverified" || (t.status === "running" && !t.owner)) return "Ownership unverified";
   if (t.reason === "source_quota_unverified") return "Source quota unverified";
   if (["worktree_reserved_by_other_writer", "worktree_enrolled_twice"].includes(t.reason)) return "Held · worktree overlap";
+  if (t.reason === "worktree_reservation_unverified") return "Held · reservation unverified";
   return t.status.replaceAll("_"," ");
 }
 function workerPage(t) {

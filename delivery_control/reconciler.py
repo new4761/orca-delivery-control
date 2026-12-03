@@ -308,7 +308,7 @@ class Supervisor:
                 return record(status="handoff_in_progress", reason="native_effect_or_adoption_unverified")
         if view.status == "completed":
             return record(status="completed", profile=None, owner=None, desired=None, last=view.last or state.get("last"),
-                          adopted=view.adopted or state.get("adopted"), pending=None, reason=None,
+                          adopted=view.adopted or state.get("adopted"), pending=None, reason=None, refusal=None,
                           **({"start_receipt": start_readback()} if pending and task.source_dispatch else {}))
 
         if pending:
@@ -322,7 +322,7 @@ class Supervisor:
                 if (view.status == "failed" and view.owner is None and view.last == pending["source"]
                         and view.safe and view.checkpoint == pending["checkpoint"]):
                     return record(status="paused", pending=None, profile=None, owner=None, last=view.last,
-                                  fenced=pending, reason=None)
+                                  fenced=pending, reason=None, refusal=None)
             elif (view.status == "dispatched" and view.owner and view.owner == view.last
                     and view.predecessor == pending["source"] and view.profile == pending["target"]):
                 started = state.get("start_receipt") or {}
@@ -330,7 +330,7 @@ class Supervisor:
                     return record(status="handoff_in_progress", reason="native_start_receipt_mismatch")
                 if pending["checkpoint"] is None or view.adopted == pending["checkpoint"]:
                     return record(status="running", profile=view.profile, owner=view.owner, last=view.last, pending=None,
-                                  changed_at=now, adopted=view.adopted, reason=None,
+                                  changed_at=now, adopted=view.adopted, reason=None, refusal=None,
                                   **({"start_receipt": start_readback()} if task.source_dispatch else {}))
             return unresolved("native_effect_or_adoption_unverified")
 

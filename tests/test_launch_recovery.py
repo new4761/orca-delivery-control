@@ -120,6 +120,30 @@ class LaunchRecoveryTests(unittest.TestCase):
         self.assertEqual(self.tick()["owner"], receipts[REQUEST]["dispatch"])
         self.assertEqual(self.starts(), ["P1"])
 
+    def test_admitted_request_without_readback_cannot_be_cleared(self):
+        def uncertain_without_visible_effect(original, *args):
+            raise UncertainMutation(REQUEST)
+        self.start_with(uncertain_without_visible_effect)
+        self.orca.recorded_receipt = lambda action, key: None  # Orca has not reported on it yet.
+        self.tick()
+        report = supervisor_cli.resolve_pending(self.journal, self.orca, Binding(self.task), lambda: self.clock)
+        self.assertTrue(report["admitted_request_unresolved"])
+        self.assertFalse(report["unchanged"])
+        with self.assertRaisesRegex(Hold, "does not prove"):
+            supervisor_cli.resolve_pending(self.journal, self.orca, Binding(self.task), lambda: self.clock,
+                                           clear=True)
+        self.assertEqual(self.journal.get("task", "task")["pending"]["request_id"], REQUEST)
+
+    def test_refusal_is_cleared_once_readback_resolves_the_intent(self):
+        def refused_but_started(original, *args):
+            original(*args)  # Readback later shows the exact successor anyway.
+            raise NativeRefusal("Orca orchestration worker-start: conflict", "conflict")
+        self.start_with(refused_but_started)
+        self.assertEqual(self.tick()["refusal"], "conflict")
+        result = self.tick(2)
+        self.assertEqual(result["status"], "running")
+        self.assertIsNone(result["refusal"])
+
     def test_expired_or_unknown_native_id_stays_held(self):
         def uncertain_without_effect(original, *args):
             raise UncertainMutation(REQUEST)

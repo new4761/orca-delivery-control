@@ -93,6 +93,28 @@ test("historical mixed-mode rows are preserved and read-only", async t => {
     await assert.rejects(action(), /before fixture isolation|read-only/);
   }
   assert.equal(JSON.stringify((await storage.get(stateKey)).sessions), before);
+  // Closing it is an acknowledgement only: the recorded receipt is preserved.
+  await lab.retire({ session: "legacy", previous: 1 });
+  const closed = (await storage.get(stateKey)).sessions[0];
+  assert.equal(closed.terminal, true);
+  assert.deepEqual(closed.roles[0].attempt, legacyNativeRow.roles[0].attempt);
+});
+
+test("an unmarked fixture intent from before the upgrade can still be reconciled", async t => {
+  t.after(() => deactivate());
+  const storage = memoryStorage();
+  const lab = createSessionRouting({ storage });
+  const seeded = await lab.read();
+  const intent = { id: "op-old", session: "old", role: "single", epoch: 1, task: "t-old", worktree: "w-old",
+    checkpoint: null, deployment: { id: "d", model: "m" }, effort: "high" };
+  await storage.set("delivery-control-fixture-executor-v1.fixture-op-old", { fenced: false,
+    receipt: { operation: "op-old", attempt: "fixture-op-old", deployment: "d", model: "m", effort: "high",
+      checkpoint: null, session: "old", role: "single", epoch: 1, task: "t-old", worktree: "w-old" } });
+  await storage.set(stateKey, { ...seeded, nativeBlocker: undefined, adapterKind: undefined, watchdog: undefined, sessions: [{
+    id: "old", label: "old", task: "t-old", worktree: "w-old", fixture: true, revision: 1, workflow: { id: "x", revision: 1 },
+    roles: [{ role: "single", phase: "reconcile", epoch: 1, checkpoint: null, task: "t-old", worktree: "w-old", attempt: null, intent }] }] });
+  assert.equal((await lab.read()).sessions[0].historical, undefined);
+  assert.equal(await lab.reconcile({ session: "old", role: "single", epoch: 1 }), "active");
 });
 
 test("only receipts issued by the fixture executor count as fixture evidence", () => {
@@ -100,7 +122,9 @@ test("only receipts issued by the fixture executor count as fixture evidence", (
   assert.equal(historicalSession(row({ attempt: "fixture-abc" })), false);
   assert.equal(historicalSession(row({ attempt: "terminal-1" })), true);
   assert.equal(historicalSession(row(undefined)), false);
-  assert.equal(historicalSession({ fixture: true, roles: [{ intent: { id: "x" } }] }), true, "pre-isolation intent");
+  // An older fixture intent without a marker stays reconcilable against the fixture executor.
+  assert.equal(historicalSession({ fixture: true, roles: [{ intent: { id: "x" } }] }), false);
   assert.equal(historicalSession({ fixture: true, roles: [{ intent: { id: "x", adapter: "fixture" } }] }), false);
+  assert.equal(historicalSession({ fixture: true, roles: [{ intent: { id: "x", adapter: "orca-agent" } }] }), true);
   assert.equal(historicalSession({ roles: [] }), true, "not recorded as a fixture");
 });

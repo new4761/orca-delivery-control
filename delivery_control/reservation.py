@@ -12,12 +12,17 @@ stale handle, unresolved mutation or failed readback keeps it in place.
 import json
 import os
 from pathlib import Path
+import tempfile
 
 from .native_reconciler import git
 from .store import Hold
-from .supervised import read_private, write_new
+from .supervised import read_private
 
 MARKER = "delivery-control-writer.json"
+
+
+class ReservedByOther(Hold):
+    """Another ledger or task holds this worktree's writer reservation."""
 
 
 def marker_path(worktree):
@@ -48,16 +53,22 @@ def _same(current, record):
 
 
 def claim(binding, ledger):
-    """Create or confirm this ledger's reservation. Hold if another writer has it."""
+    """Create or confirm this ledger's reservation. ReservedByOther if another writer has it."""
     path = marker_path(binding.worktree)
     record = claim_record(binding, ledger)
-    try:
-        write_new(path, json.dumps(record, sort_keys=True) + "\n")
-    except FileExistsError:
-        current = _current(path)
-        if _same(current, record):
-            return record
-        raise Hold("The enrolled worktree is reserved by another unresolved writer") from None
+    # Write a complete private file first, then link it into place: the marker either
+    # does not exist or is whole, even if the process dies part-way.
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".delivery-control-writer.", mode="w") as temp:
+        os.fchmod(temp.fileno(), 0o600)
+        temp.write(json.dumps(record, sort_keys=True) + "\n")
+        temp.flush()
+        os.fsync(temp.fileno())
+        try:
+            os.link(temp.name, path)
+        except FileExistsError:
+            if _same(_current(path), record):
+                return record
+            raise ReservedByOther("The enrolled worktree is reserved by another unresolved writer") from None
     fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
     try:
         os.fsync(fd)
