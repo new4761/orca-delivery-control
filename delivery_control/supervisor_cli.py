@@ -10,6 +10,7 @@ import stat
 import sys
 import time
 
+from . import reservation
 from .native_reconciler import COORDINATOR_TITLE, Binding, NativeOrca, orca_command, publish, task_spec
 from .reconciler import Journal, Profile, Supervisor, Task, encoded
 from .store import Hold
@@ -39,7 +40,9 @@ def delay(value, low, high):
     return value
 
 
-def read_enrollment(path):
+def read_enrollment(path, *, hold_conflicts=False):
+    """Parse an enrollment. A worktree enrolled for two tasks is rejected unless the caller
+    asks to hold those rows itself (the serving loop does, so existing ledgers keep working)."""
     payload = json.loads(read_private(path, 262_144))
     if not isinstance(payload, dict) or payload.get("schema") not in (1, 2) or not payload.get("tasks"):
         raise Hold("Expected a nonempty supervisor enrollment")
@@ -92,7 +95,52 @@ def read_enrollment(path):
     for values in ([b.task.key for b in bindings], [b.directory for b in bindings]):
         if len(set(values)) != len(values):
             raise Hold("Each task and checkpoint directory must be enrolled only once")
+    if not hold_conflicts and reservation.worktree_conflicts(bindings):
+        raise Hold("Each worktree must be enrolled for only one task")
     return tuple(bindings)
+
+
+HELD_REASONS = {"worktree_enrolled_twice", "worktree_reserved_by_other_writer", "worktree_reservation_unverified"}
+
+
+def reconcile_reserved(controller, ledger, binding, conflicts):
+    """Reconcile one task only while it is its worktree's single unresolved writer.
+
+    Returns (state, reconciled). A held row performs no inspection or native effect and
+    writes nothing to the ledger; an operator reviews the overlap without stopping anyone.
+    """
+    task = binding.task
+    if task.key in conflicts:
+        return {"status": "paused", "reason": "worktree_enrolled_twice"}, False
+    recorded = controller.journal.get("task", task.key) or {}
+    if recorded.get("status") != "completed":
+        try:
+            reservation.claim(binding, ledger)
+        except reservation.ReservedByOther:
+            return {"status": "paused", "reason": "worktree_reserved_by_other_writer"}, False
+        except (Hold, OSError):
+            # Git directory unavailable or an unreadable marker: never treat as free.
+            return {"status": "paused", "reason": "worktree_reservation_unverified"}, False
+    reconciled = controller.reconcile(task)
+    if reconciled.get("status") == "completed":
+        try:
+            reservation.release(binding, ledger)
+        except Hold:
+            pass  # A later pass retries; completion never re-admits another writer early.
+    return reconciled, True
+
+
+def open_conflicts(ledger, bindings):
+    """Worktree conflicts among the tasks this ledger has not recorded as completed."""
+    return reservation.worktree_conflicts(
+        [b for b in bindings if (ledger.get("task", b.task.key) or {}).get("status") != "completed"])
+
+
+def held_report(binding, state):
+    task = binding.task
+    return {**public_state(task, state), "task": task.key, "run": binding.run, "worktree_id": binding.worktree_id,
+            "bot": binding.bot, "item": binding.item, "preset_revision": binding.preset_revision,
+            "failback": task.failback, "authority": "unverified", "owner": None, "history": []}
 
 
 def add_commands(commands):
@@ -106,6 +154,12 @@ def add_commands(commands):
     checkpoint.add_argument("--file", type=Path, required=True)
     checkpoint.add_argument("--adopted")
     commands.add_parser("supervised-history", help="Read recent transitions from an existing private supervisor ledger")
+    resolve = commands.add_parser("supervised-resolve",
+                                  help="Read back one task's unresolved native intent; optionally clear it")
+    resolve.add_argument("--enrollment", type=Path, required=True)
+    resolve.add_argument("--task", required=True)
+    resolve.add_argument("--clear", action="store_true",
+                         help="Clear the intent only if native readback proves Orca is unchanged")
     serve = commands.add_parser("supervised-serve", help="Run the local controller for enrolled Orca tasks")
     serve.add_argument("--enrollment", type=Path, required=True)
     serve.add_argument("--once", action="store_true")
@@ -166,6 +220,42 @@ def make_checkpoint(args):
     return {"checkpoint": publish(binding, directory, args.dispatch, payload, args.adopted)}
 
 
+def resolve_pending(ledger, adapter, binding, clock, clear=False):
+    """Operator readback for an unresolved intent. Never issues a native effect.
+
+    Clearing is allowed only when Orca still shows exactly the pre-intent ownership and no
+    receipt records a native dispatch for the intent. The next supervisor pass decides again.
+    """
+    task = binding.task
+    state = ledger.get("task", task.key)
+    pending = (state or {}).get("pending")
+    if not pending:
+        return {"task": task.key, "status": (state or {}).get("status"), "pending": None}
+    view = adapter.inspect(task)
+    if pending["action"] == "start":
+        unchanged = view.owner is None and view.last == pending.get("source") and view.status in ("ready", "failed")
+    else:
+        unchanged = view.status == "dispatched" and view.owner == pending.get("source") == view.last
+    receipt = state.get(pending["action"] + "_receipt") or {}
+    # Orca admitted a request it has not yet reported on: the effect may still land.
+    admitted = bool(pending.get("request_id")) and not receipt
+    report = {"task": task.key, "status": state.get("status"), "reason": state.get("reason"),
+              "action": pending["action"], "operation": pending.get("operation_id"),
+              "request": pending.get("request_id"), "fingerprint": pending.get("fingerprint"),
+              "pending_since": pending.get("created_at"), "refusal": state.get("refusal"),
+              "receipt_dispatch": receipt.get("dispatch"),
+              "readback": {"status": view.status, "owner": view.owner, "last": view.last, "profile": view.profile},
+              "admitted_request_unresolved": admitted,
+              "unchanged": unchanged and not receipt.get("dispatch") and not admitted, "cleared": False}
+    if clear:
+        if not report["unchanged"]:
+            raise Hold("Native readback does not prove the intent left Orca unchanged")
+        ledger.save("task", task.key, dict(state, pending=None, status="paused", refusal=None,
+                                           reason="operator_cleared_after_readback", cleared=pending), clock())
+        report["cleared"] = True
+    return report
+
+
 def public_state(task, result):
     return {"preset": task.preset, **{key: result[key] for key in
             ("status", "profile", "desired", "reason") if key in result}}
@@ -224,7 +314,8 @@ def bot_report(binding, state, view, ledger, authority):
             "checkpoint": (view.checkpoint if view else None) or fenced.get("checkpoint"),
             "adopted": (view.adopted if view else None) or state.get("adopted"), "fenced": fenced.get("source"),
             "action": (state.get("pending") or {}).get("action"), "next_eligible": target,
-            "history": history}
+            "refusal": state.get("refusal"), "pending_operation": pending.get("operation_id"),
+            "pending_request": pending.get("request_id"), "history": history}
 
 
 def bind_bot_ledger(directory, ledger):
@@ -275,8 +366,36 @@ def supervised_report(binding, state, view, ledger):
             "surface": view.surface if view else None,
             "checkpoint": view.checkpoint if view else None,
             "adopted": (view.adopted if view else None) or state.get("adopted"),
-            "action": pending.get("action"),
+            "action": pending.get("action"), "refusal": state.get("refusal"),
+            "pending_operation": pending.get("operation_id"), "pending_request": pending.get("request_id"),
             "history": recent_events(ledger.db, task.key)}
+
+
+def ledger_status(bucket, task):
+    """Read one task's recorded status from a bucket's ledger without locking or writing it."""
+    database = bucket / "ledger" / "supervisor.sqlite3"
+    if not database.exists():
+        return None
+    with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as db:
+        row = db.execute("SELECT state FROM task WHERE key=?", (task,)).fetchone()
+    return json.loads(row[0]).get("status") if row else None
+
+
+def enrolled_elsewhere(data_root, tree, worktree_id=None):
+    """Return an unfinished task already enrolled for this worktree in either resident bucket."""
+    for bucket in ("supervised", "bot-supervised"):
+        path = data_root / bucket / "enrollment.json"
+        if not path.exists():
+            continue
+        document = json.loads(read_private(path, 262_144))
+        for item in document.get("tasks") or []:
+            if not isinstance(item, dict) or not isinstance(item.get("worktree"), str):
+                continue
+            same = (os.path.realpath(item["worktree"]) == os.path.realpath(tree)
+                    or (worktree_id is not None and item.get("worktree_id") == worktree_id))
+            if same and ledger_status(data_root / bucket, item.get("task")) != "completed":
+                return bucket, item.get("task")
+    return None
 
 
 def enroll_supervised(args):
@@ -302,6 +421,8 @@ def enroll_supervised(args):
     worktree_id = label(wt.get("id"))
     if wt.get("hostId") != "local" or wt.get("isArchived") or wt.get("isBare"):
         raise Hold("The worktree must be an active local Orca worktree")
+    if enrolled_elsewhere(supervised_dir.parent, tree, worktree_id):
+        raise Hold("This worktree already has an unfinished enrolled task. Finish or remove it before adding another")
     ensure_private_dir(supervised_dir)
     ensure_private_dir(supervised_dir / "checkpoints")
     checkpoint_dir = ensure_private_dir(checkpoint_dir)
@@ -359,6 +480,19 @@ def run(args, emit):
         with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as db:
             emit(recent_events(db))
         return
+    if args.command == "supervised-resolve":
+        if not args.state:
+            raise Hold("Select the existing private supervisor state directory")
+        bindings = {b.task.key: b for b in read_enrollment(args.enrollment, hold_conflicts=True)}
+        if args.task not in bindings:
+            raise Hold("The task is not in this enrollment")
+        ledger = Journal(args.state)
+        try:
+            emit(resolve_pending(ledger, NativeOrca(tuple(bindings.values())), bindings[args.task],
+                                 time.time, args.clear))
+        finally:
+            ledger.close()
+        return
     if args.command == "supervised-spec":
         objective = args.objective_file.read_text().strip()
         instructions = label(args.instructions_file.read_text().strip()) if args.instructions_file else ""
@@ -369,7 +503,7 @@ def run(args, emit):
         return
     if args.report and not args.once:
         raise Hold("--report requires --once")
-    bindings = read_enrollment(args.enrollment)
+    bindings = read_enrollment(args.enrollment, hold_conflicts=True)
     if args.bot_only and not all(b.bot for b in bindings):
         raise Hold("The Bot supervisor requires schema 2 dispatch enrollments")
     adapter = ReportingOrca(bindings) if args.report else NativeOrca(bindings)
@@ -392,6 +526,7 @@ def run(args, emit):
         raise Hold("Applied enrollments require a dedicated coordinator pane for each task")
     ledger = Journal(args.state)
     controller = Supervisor(ledger, adapter, time.time)
+    conflicts = open_conflicts(ledger, bindings)
     last = {}
     try:
         for binding in bindings:
@@ -403,9 +538,12 @@ def run(args, emit):
                 task = binding.task
                 if args.report:
                     adapter.last_view = None
-                reconciled = controller.reconcile(task)
+                reconciled, admitted = reconcile_reserved(controller, args.state, binding, conflicts)
                 result = public_state(task, reconciled)
-                if binding.bot and args.report:
+                if not admitted:
+                    result = held_report(binding, reconciled) if args.report else dict(
+                        result, task=task.key, worktree_id=binding.worktree_id)
+                elif binding.bot and args.report:
                     authority = "unverified"
                     if adapter.last_view and adapter.last_view.status != "completed":
                         try:

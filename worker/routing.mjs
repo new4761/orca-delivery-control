@@ -1,10 +1,13 @@
-import { defaultSettings, models, pickWorker, triggers, validSettings } from "./settings.mjs";
+import { defaultSettings, models, pickWorker, probeCooldown, probeScope, triggers, validSettings } from "./settings.mjs";
 import { createHash } from "node:crypto";
 import { isAbsolute, normalize } from "node:path";
 
 const settingsKey = "delivery-control-settings-v1";
 const routeKey = "delivery-control-route-v1";
 const museCooldownKey = "delivery-control-muse-cooldown-v1";
+// One persisted missing-usage probe slot per provider and verified scope.
+const probeKey = "delivery-control-probe-v1";
+const probeSlot = agent => agent + ":host-system";
 const runId = /^run_[A-Za-z0-9_-]{1,128}$/;
 const taskId = /^task_[A-Za-z0-9_-]{1,128}$/;
 const dispatchId = /^[A-Za-z0-9][A-Za-z0-9_-]{3,127}$/;
@@ -146,18 +149,20 @@ export function createRouting({ storage, command, quota, now = Date.now }) {
       title: text(task.task_title || task.display_name) || target.task };
   }
 
-  async function save(target, mode, message, receipt) {
-    const record = { target, mode, message, receipt: receipt ?? null, updatedAt: now() };
+  async function save(target, mode, message, receipt, decisions) {
+    const record = { target, mode, message, receipt: receipt ?? null, updatedAt: now(),
+      ...(decisions ? { decisions } : {}) };
     await storage.set(routeKey, record);
     return publicState(record);
   }
 
   function publicState(record) {
     if (!record) return { mode: "off", message: "Choose a ready task to enable routing." };
-    const { target, mode, message, receipt, updatedAt } = record;
-    return { mode: mode === "confirming" ? "unknown" : mode, message, receipt, updatedAt,
+    const { target, mode, message, receipt, updatedAt, decisions } = record;
+    return { mode: mode === "confirming" ? "unknown" : mode, message, receipt, updatedAt, decisions: decisions ?? [],
       target: { run: target.run, task: target.task, worktree: target.worktree, title: target.title,
-        preset:target.policy?.name ?? "Default", revision: target.policy?.revision ?? 0, model: target.launch?.model } };
+        preset:target.policy?.name ?? "Default", revision: target.policy?.revision ?? 0, model: target.launch?.model,
+        decision: target.decision ?? null } };
   }
 
   async function state() {
@@ -190,8 +195,14 @@ export function createRouting({ storage, command, quota, now = Date.now }) {
     }
   }
 
-  async function launch(target, launchOptions) {
-    target = { ...target, launch: launchOptions };
+  async function launch(target, gate) {
+    const launchOptions = gate.launch;
+    target = { ...target, launch: launchOptions, decision: gate.reason ?? null };
+    if (gate.probe) {
+      // The scoped probe slot is consumed before the attempt, so a crash cannot grant a second one.
+      const probes = await storage.get(probeKey) ?? {};
+      await storage.set(probeKey, { ...probes, [probeSlot(gate.probe)]: now() + probeCooldown });
+    }
     // The durable marker stays even across a crash or an ambiguous launch response.
     await storage.set(attemptKey(target), { recordedAt: now() });
     await save(target, "launching", "Starting " + launchOptions.model + " in Orca.");
@@ -242,7 +253,9 @@ export function createRouting({ storage, command, quota, now = Date.now }) {
     const checkedAt = now();
     const reset = museCooldown(pools, checkedAt);
     if (reset > savedReset) await storage.set(museCooldownKey, reset);
-    return pickWorker(settings, pools, checkedAt, Math.max(reset, savedReset), manual);
+    const probes = await storage.get(probeKey) ?? {};
+    return pickWorker(settings, pools, checkedAt, Math.max(reset, savedReset), manual,
+      agent => Number.isFinite(probes[probeSlot(agent)]) && probes[probeSlot(agent)] > checkedAt);
   }
 
   async function pause() {
@@ -269,7 +282,7 @@ export function createRouting({ storage, command, quota, now = Date.now }) {
       requireMatch(validSettings(settings), "Invalid task routing rules.");
       const gate = await checkQuota(signal, settings);
       if (signal.aborted) return;
-      if (!gate.launch) return save(record.target, "armed", gate.message);
+      if (!gate.launch) return save(record.target, "armed", gate.message, null, gate.decisions);
       let target;
       try {
         target = await verifyTarget(record.target, signal, record.target);
@@ -281,9 +294,9 @@ export function createRouting({ storage, command, quota, now = Date.now }) {
       if (signal.aborted) return;
       const finalGate = await checkQuota(signal, settings);
       if (signal.aborted) return;
-      if (!finalGate.launch) return save(record.target, "armed", finalGate.message);
+      if (!finalGate.launch) return save(record.target, "armed", finalGate.message, null, finalGate.decisions);
       backgroundCheck = null;
-      return launch({...target, policy: settings}, finalGate.launch);
+      return launch({...target, policy: settings}, finalGate);
     }, true);
     backgroundCheck = { controller, completed };
     return completed.finally(() => {
@@ -298,7 +311,8 @@ export function createRouting({ storage, command, quota, now = Date.now }) {
       requireMatch(validSettings(input), "Select at least one valid worker and quota trigger.");
       const {settings: current, presets} = await library();
       requireMatch(input.revision === current.revision, "Settings changed elsewhere. Reload the saved rules.");
-      const settings = {name:input.name, revision: current.revision + 1, trigger: input.trigger, probeMuse: input.probeMuse,
+      // Saving is the owner's review, so the stored probe permission is scoped from here on.
+      const settings = {name:input.name, revision: current.revision + 1, trigger: input.trigger, probeMuse: input.probeMuse, probeScope,
         workers: input.workers.map(({agent, model, enabled}) => ({agent, model, enabled}))};
       const updated = presets.filter(preset => preset.name !== settings.name).concat(settings);
       await storage.set(settingsKey, {active: settings.name, presets: updated});
@@ -319,7 +333,7 @@ export function createRouting({ storage, command, quota, now = Date.now }) {
       const gate = await checkQuota(signal, settings, true);
       if (!gate.launch) return {error: gate.message};
       if (signal?.aborted) return;
-      return launch(target, gate.launch);
+      return launch(target, gate);
     })
   };
 }

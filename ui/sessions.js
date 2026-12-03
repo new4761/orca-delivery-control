@@ -203,10 +203,18 @@ function routeFields() {
     field("Preset instructions · optional", instructions),
     small("Preserved across handoffs. Instructions do not replace the routing engine."),
     field("Recovery policy", select([["stay", "Stay on fallback"], ["manual", "Manual failback"],
-      ["safe", "Return when healthy and safe"]], value.recovery ?? "stay", mode => { value.recovery = mode; })),
+      ["safe", "Return when healthy and safe"]], value.recovery ?? "stay", mode => { value.recovery = mode; render(); })),
     small("On eligible failure → next stage · On successful completion → finish route · All eligible stages unavailable → Pause"),
-    small("Failback occurs at the next safe boundary.")];
+    small(recoveryHelp[value.recovery ?? "stay"])];
 }
+
+// What each pinned recovery policy does in the fixture controller. Enrolled Bot workers
+// follow their own enrollment failback setting instead.
+const recoveryHelp = {
+  stay: "Stays on the fallback stage. Fixture sessions only; enrolled Bot workers follow their enrollment policy.",
+  manual: "At a saved checkpoint, a recovered higher-ranked stage waits for your approval. Fixture sessions only.",
+  safe: "Returns once, at the next saved checkpoint, when a higher-ranked stage has fresh availability and the role has run 10 minutes. Fixture sessions only."
+};
 
 function nodeEditor(value) {
   const index = editor.node;
@@ -463,12 +471,14 @@ function roleCard(session, slot, overview) {
   return el("div", "stack settings", el("div", "between", el("h3", "", roleLabel(slot.role)),
     el("span", "pill " + (slot.phase === "held" ? "warn" : ""), statuses[slot.phase] ?? slot.phase)),
     small(slot.preset + " · Epoch " + slot.epoch),
-    receipt && small("Effective · " + receipt.model + " · " + receipt.effort),
+    receipt && small((session.historical ? "Recorded before fixture isolation · " : "Effective · ") +
+      receipt.model + " · " + receipt.effort),
+    receipt?.stageInstructions && small("Stage instructions applied · " + receipt.stageInstructions),
     slot.checkpoint && small("Checkpoint · " + slot.checkpoint.boundary),
     slot.ownedAt && small("Context · " + Math.max(0, Math.floor((Date.now() - slot.ownedAt) / 60_000)) + " min / 240 min"),
     slot.wait && small("Waiting for " + slot.wait.kind + " · " + slot.wait.target),
     slot.reason && small(slot.reason),
-    !overview && !session.terminal && row(
+    !overview && !session.terminal && !session.historical && row(
       ["configured", "waiting", "handoff"].includes(slot.phase) &&
         button(slot.phase === "handoff" ? "Resume fixture" : "Dispatch fixture",
           () => execute("dispatch", () => args, "See the role and History for the routing result."), { primary: true }),
@@ -479,13 +489,17 @@ function roleCard(session, slot, overview) {
       }),
       slot.phase === "active" && slot.checkpoint?.epoch === slot.epoch && button("Prepare recovery", () => {
         editor = { kind: "recover", args }; render();
-      })));
+      }),
+      slot.failbackPending && button("Approve return to " + slot.failbackPending.target,
+        () => execute("failback", () => ({ ...args, approve: true }), "Returning at the saved checkpoint."))));
 }
 function sessionCard(session, overview = false) {
   const workflow = get(state.config.workflows, session.workflow);
   return card(heading(session.label), small((workflow ? version(workflow) : "Missing workflow") + " · " +
-    (session.terminal ? "Closed" : "Fixture")), session.roles.map(slot => roleCard(session, slot, overview)),
-    !overview && !session.terminal && session.roles.every(slot => slot.phase === "configured") && row(
+    (session.terminal ? "Closed" : session.historical ? "Historical · read-only" : "Fixture")),
+    session.historical && el("p", "callout", session.review),
+    session.roles.map(slot => roleCard(session, slot, overview)),
+    !overview && !session.terminal && !session.historical && session.roles.every(slot => slot.phase === "configured") && row(
       button("Reassign", () => {
         const worker = session.roles.find(slot => slot.role === "worker");
         editor = { kind: "assign", value: { ...session, previous: session.revision, workerTask: worker?.task,

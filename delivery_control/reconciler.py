@@ -2,6 +2,7 @@
 
 from dataclasses import asdict, dataclass
 import fcntl
+import hashlib
 import json
 import math
 import os
@@ -93,6 +94,13 @@ def plan_route(profiles, observations, current_id, failback, dwell_ok):
 
 def encoded(value):
     return json.dumps(value, sort_keys=True, allow_nan=False)
+
+
+def effect_fingerprint(task, action, subject, source, checkpoint):
+    """Digest of the exact effect arguments, without prompt text, output or credentials."""
+    subject = asdict(subject) if isinstance(subject, Profile) else subject
+    return hashlib.sha256(encoded([action, task.key, task.enrollment, subject, source, checkpoint])
+                          .encode()).hexdigest()
 
 
 class Journal:
@@ -256,7 +264,13 @@ class Supervisor:
             created = active.get("created_at")
             return {"pending_since": created,
                     "pending_age_seconds": (now - created) if isinstance(created, (int, float)) else None,
-                    "resolution": "awaiting_native_readback"}
+                    "resolution": "operator_review" if state.get("refusal") else "awaiting_native_readback"}
+
+        def unresolved(reason):
+            # The intent stays journaled. Nothing here issues another effect to clear it.
+            if state.get("refusal"):
+                return record(status="failed", reason="native_refused", **pending_info())
+            return record(status="handoff_in_progress", reason=reason, **pending_info())
 
         record()
         if state["status"] == "completed":
@@ -266,7 +280,7 @@ class Supervisor:
         except Hold:
             return record(reason="native_ownership_unverified")
         pending = state.get("pending")
-        if pending and task.source_dispatch and pending.get("request_id"):
+        if pending and pending.get("request_id"):
             receipt_key = pending["action"] + "_receipt"
             if not state.get(receipt_key):
                 try:
@@ -294,7 +308,7 @@ class Supervisor:
                 return record(status="handoff_in_progress", reason="native_effect_or_adoption_unverified")
         if view.status == "completed":
             return record(status="completed", profile=None, owner=None, desired=None, last=view.last or state.get("last"),
-                          adopted=view.adopted or state.get("adopted"), pending=None, reason=None,
+                          adopted=view.adopted or state.get("adopted"), pending=None, reason=None, refusal=None,
                           **({"start_receipt": start_readback()} if pending and task.source_dispatch else {}))
 
         if pending:
@@ -304,11 +318,11 @@ class Supervisor:
                                              or receipt.get("state") != "stopped"
                                              or receipt.get("process_action") != "closed_agent_terminal"
                                              or receipt.get("helpers_clear") is not True):
-                    return record(status="handoff_in_progress", reason="stop_receipt_unverified", **pending_info())
+                    return unresolved("stop_receipt_unverified")
                 if (view.status == "failed" and view.owner is None and view.last == pending["source"]
                         and view.safe and view.checkpoint == pending["checkpoint"]):
                     return record(status="paused", pending=None, profile=None, owner=None, last=view.last,
-                                  fenced=pending, reason=None)
+                                  fenced=pending, reason=None, refusal=None)
             elif (view.status == "dispatched" and view.owner and view.owner == view.last
                     and view.predecessor == pending["source"] and view.profile == pending["target"]):
                 started = state.get("start_receipt") or {}
@@ -316,9 +330,9 @@ class Supervisor:
                     return record(status="handoff_in_progress", reason="native_start_receipt_mismatch")
                 if pending["checkpoint"] is None or view.adopted == pending["checkpoint"]:
                     return record(status="running", profile=view.profile, owner=view.owner, last=view.last, pending=None,
-                                  changed_at=now, adopted=view.adopted, reason=None,
+                                  changed_at=now, adopted=view.adopted, reason=None, refusal=None,
                                   **({"start_receipt": start_readback()} if task.source_dispatch else {}))
-            return record(status="handoff_in_progress", reason="native_effect_or_adoption_unverified", **pending_info())
+            return unresolved("native_effect_or_adoption_unverified")
 
         profiles = {profile.id: profile for profile in task.profiles}
         if task.source_dispatch:
@@ -445,25 +459,29 @@ class Supervisor:
                           profile=view.profile if view.owner else None, desired=desired,
                           reason="handoff_budget_exhausted")
         intent = dict(action=action, source=view.last, checkpoint=view.checkpoint, target=desired,
-                      operation_id=str(uuid.uuid4()), created_at=now, route_kind=route_kind)
+                      operation_id=str(uuid.uuid4()), created_at=now, route_kind=route_kind, host="local",
+                      fingerprint=effect_fingerprint(task, action, view.owner if action == "stop" else target,
+                                                     view.last, view.checkpoint))
         transition = dict(status="handoff_in_progress", owner=view.owner, last=view.last, desired=desired,
-                          pending=intent, reason=None)
+                          pending=intent, reason=None, refusal=None)
         receipt_key = action + "_receipt"
-        if task.source_dispatch:
-            transition.update({receipt_key: None, "effect_error": None})
+        transition.update({receipt_key: None, "effect_error": None})
+        # The intent and its argument fingerprint are durable before the effect is attempted.
         result = record(**transition)
         try:
             if action == "stop":
                 receipt = self.adapter.stop(task, view.owner, view.checkpoint)
             else:
                 receipt = self.adapter.start(task, target, view.last, view.checkpoint)
-            if task.source_dispatch and receipt:
+            if receipt:
                 transition[receipt_key] = receipt
+                if native_id := receipt.get("request_id"):
+                    transition["pending"] = dict(intent, request_id=native_id)
                 result = record(**transition)
         except Hold as error:
             # The effect may already have reached Orca. Only readback can clear this intent.
-            if task.source_dispatch:
-                if native_id := getattr(error, "request_id", None):
-                    transition["pending"] = dict(intent, request_id=native_id)
-                result = record(**dict(transition, effect_error=str(error)))
+            if native_id := getattr(error, "request_id", None):
+                transition["pending"] = dict(intent, request_id=native_id)
+            refusal = getattr(error, "code", None)
+            result = record(**dict(transition, effect_error=str(error), refusal=refusal))
         return result

@@ -675,7 +675,10 @@ function routingEditor() {
   const form = el("fieldset", "stack rules-form", card(el("div","between",el("h3", "", "Preset"),
     button("New preset", newPreset)), picker, trigger),
     card(el("h3", "", "Worker priority"), small("Orca starts the first enabled model with available quota. Workers use high effort."),
-      el("ol", "workers", rows), el("label", "check-row", probe, "Allow one Muse attempt when its quota is unknown.")));
+      el("ol", "workers", rows), el("label", "check-row", probe,
+        "Allow one Muse attempt per 15 minutes when Orca reports Muse with no usage windows."),
+      editRules.probeMuse && editRules.probeScope !== "missing-usage" &&
+        el("p", "hint", "Saved before scoped probing. Save these rules again to allow the Muse attempt.")));
   form.disabled = rulesBusy;
   return [line("Routing rules", pill(dirtyRules ? "Unsaved changes" : savedRules.revision ? "Saved" : "Defaults", dirtyRules ? "warn" : "good")),
     form, !enabled && explain("Choose a worker", "Enable at least one model before saving."),
